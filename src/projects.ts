@@ -1,6 +1,8 @@
-import type { Project } from './types'
+import type { Part, PartShape, Project, TemplateId, Vec3 } from './types'
 
 const STORAGE_KEY = 'rostudio.projects.v1'
+const TEMPLATE_IDS: TemplateId[] = ['baseplate', 'flat', 'empty']
+const PART_SHAPES: PartShape[] = ['block', 'sphere', 'cylinder', 'wedge']
 
 export function loadProjects(): Project[] {
   try {
@@ -8,7 +10,10 @@ export function loadProjects(): Project[] {
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter(isProject)
+    return parsed.flatMap((entry) => {
+      const project = parseProject(entry)
+      return project ? [project] : []
+    })
   } catch {
     return []
   }
@@ -22,27 +27,59 @@ export function saveProjects(projects: Project[]): void {
   }
 }
 
-export function createProject(existing: Project[]): Project {
+export function createProject(existing: Project[], template: TemplateId): Project {
   return {
     id: createId(),
     name: `Place ${existing.length + 1}`,
-    template: 'baseplate',
+    template,
+    parts: [],
     updatedAt: Date.now(),
   }
+}
+
+function parseProject(value: unknown): Project | null {
+  if (typeof value !== 'object' || value === null) return null
+  const candidate = value as Record<string, unknown>
+  if (typeof candidate.id !== 'string' || typeof candidate.name !== 'string') return null
+  if (typeof candidate.updatedAt !== 'number') return null
+  const template = candidate.template as TemplateId
+  if (!TEMPLATE_IDS.includes(template)) return null
+  const parts = Array.isArray(candidate.parts)
+    ? candidate.parts.flatMap((entry) => {
+        const part = parsePart(entry)
+        return part ? [part] : []
+      })
+    : []
+  return { id: candidate.id, name: candidate.name, template, parts, updatedAt: candidate.updatedAt }
+}
+
+function parsePart(value: unknown): Part | null {
+  if (typeof value !== 'object' || value === null) return null
+  const candidate = value as Record<string, unknown>
+  if (typeof candidate.id !== 'string') return null
+  const shape = candidate.shape as PartShape
+  if (!PART_SHAPES.includes(shape)) return null
+  const position = parseVec3(candidate.position)
+  const size = parseVec3(candidate.size)
+  if (!position || !size) return null
+  return {
+    id: candidate.id,
+    name: typeof candidate.name === 'string' ? candidate.name : 'Part',
+    shape,
+    position,
+    size,
+    color: typeof candidate.color === 'string' ? candidate.color : '#a3a2a5',
+  }
+}
+
+function parseVec3(value: unknown): Vec3 | null {
+  if (!Array.isArray(value) || value.length !== 3) return null
+  const [x, y, z] = value
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof z !== 'number') return null
+  return [x, y, z]
 }
 
 function createId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
   return `p-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
-}
-
-function isProject(value: unknown): value is Project {
-  if (typeof value !== 'object' || value === null) return false
-  const candidate = value as Record<string, unknown>
-  return (
-    typeof candidate.id === 'string' &&
-    typeof candidate.name === 'string' &&
-    candidate.template === 'baseplate' &&
-    typeof candidate.updatedAt === 'number'
-  )
 }

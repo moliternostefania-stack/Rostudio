@@ -2,24 +2,43 @@ import { useState } from 'react'
 import { AppShell } from './ui/AppShell'
 import { HomeScreen } from './ui/HomeScreen'
 import { createProject, loadProjects, saveProjects } from './projects'
-import type { Project } from './types'
+import type { Project, TemplateId } from './types'
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>(() => loadProjects())
   const [activeId, setActiveId] = useState<string | null>(null)
   const active = projects.find((project) => project.id === activeId) ?? null
 
-  const startProject = () => {
-    const project = createProject(projects)
+  const startProject = (template: TemplateId) => {
+    const project = createProject(projects, template)
     const next = [project, ...projects]
     setProjects(next)
     saveProjects(next)
     setActiveId(project.id)
   }
 
-  if (!active) {
-    return <HomeScreen projects={projects} onNew={startProject} onOpen={(project) => setActiveId(project.id)} />
+  const updateProject = (next: Project) => {
+    const list = projects.map((project) => (project.id === next.id ? next : project))
+    setProjects(list)
+    saveProjects(list)
   }
 
-  return <AppShell project={active} onBack={() => setActiveId(null)} />
+  if (!active) {
+    return (
+      <HomeScreen
+        projects={projects}
+        onNew={startProject}
+        onOpen={(project) => setActiveId(project.id)}
+      />
+    )
+  }
+
+  return (
+    <AppShell
+      key={active.id}
+      project={active}
+      onBack={() => setActiveId(null)}
+      onChange={updateProject}
+    />
+  )
 }

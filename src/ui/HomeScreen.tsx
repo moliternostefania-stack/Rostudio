@@ -1,17 +1,18 @@
-import type { Project } from '../types'
+import { useState } from 'react'
+import { TEMPLATE_LABEL } from '../templates'
+import type { Project, TemplateId } from '../types'
+import { TemplateSheet } from './TemplateSheet'
 import { PlusIcon } from './icons'
 
 type Props = {
   projects: Project[]
-  onNew: () => void
+  onNew: (template: TemplateId) => void
   onOpen: (project: Project) => void
 }
 
-const TEMPLATE_LABEL: Record<Project['template'], string> = {
-  baseplate: 'Baseplate',
-}
-
 export function HomeScreen({ projects, onNew, onOpen }: Props) {
+  const [picking, setPicking] = useState(false)
+
   return (
     <div className="home">
       <header className="brand">
@@ -19,11 +20,11 @@ export function HomeScreen({ projects, onNew, onOpen }: Props) {
         <p>Build places on your phone.</p>
       </header>
 
-      <button className="newcard" onClick={onNew}>
+      <button className="newcard" onClick={() => setPicking(true)}>
         <span className="newcard-art" aria-hidden="true" />
         <span className="newcard-text">
           <strong>New place</strong>
-          <small>Baseplate · 512 × 512 studs</small>
+          <small>Baseplate, flat or empty · 512 × 512 studs</small>
         </span>
         <span className="newcard-plus">
           <PlusIcon size={20} />
@@ -33,7 +34,7 @@ export function HomeScreen({ projects, onNew, onOpen }: Props) {
       <section className="recent">
         <h2>Recent</h2>
         {projects.length === 0 ? (
-          <p className="recent-empty">No places yet. Start with a baseplate above.</p>
+          <p className="recent-empty">No places yet. Start with a template above.</p>
         ) : (
           <ul className="recent-list">
             {projects.map((project) => (
@@ -43,7 +44,8 @@ export function HomeScreen({ projects, onNew, onOpen }: Props) {
                   <span className="newcard-text">
                     <strong>{project.name}</strong>
                     <small>
-                      {TEMPLATE_LABEL[project.template]} ·{' '}
+                      {TEMPLATE_LABEL[project.template]} · {project.parts.length}{' '}
+                      {project.parts.length === 1 ? 'part' : 'parts'} ·{' '}
                       {new Date(project.updatedAt).toLocaleDateString()}
                     </small>
                   </span>
@@ -55,6 +57,16 @@ export function HomeScreen({ projects, onNew, onOpen }: Props) {
       </section>
 
       <footer className="home-foot">Not affiliated with Roblox Corporation.</footer>
+
+      {picking && (
+        <TemplateSheet
+          onPick={(template) => {
+            setPicking(false)
+            onNew(template)
+          }}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </div>
   )
 }

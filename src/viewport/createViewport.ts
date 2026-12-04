@@ -1,47 +1,258 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import type { TemplateId } from '../types'
+import { PLATE_SIZE, STUD_GRID, snapPlacement } from '../parts'
+import type { Part, TemplateId, Vec3 } from '../types'
 
-export type ViewportHandle = { dispose: () => void }
+export type PlacePoint = { x: number; z: number }
+
+export type ViewportCallbacks = {
+  onSelect: (id: string | null) => void
+  onPlace: (point: PlacePoint) => void
+}
+
+export type ViewportOptions = {
+  template: TemplateId
+  parts: Part[]
+  selectedId: string | null
+  placing: boolean
+  callbacks: ViewportCallbacks
+}
+
+export type ViewportHandle = {
+  syncParts: (parts: Part[]) => void
+  setSelected: (id: string | null) => void
+  setPlacing: (placing: boolean) => void
+  dispose: () => void
+}
 
 /** Roblox's classic baseplate: 512 × 16 × 512 studs. */
-const PLATE_SIZE = 512
 const PLATE_HEIGHT = 16
-/** Roblox lays studs out one per stud, and draws them in 4×4 grid tiles. */
-const STUDS_PER_TILE = 4
+/** Side of the open floor used by the empty template, in studs. */
+const EMPTY_FLOOR = 1024
+const STUDS_PER_TILE = STUD_GRID
 const PIXELS_PER_STUD = 128
-const BACKGROUND = 0x1b1d21
+const TILE_PIXELS = STUDS_PER_TILE * PIXELS_PER_STUD
+/** Fog and sky horizon share one colour so the plate melts into the sky. */
+const HORIZON = 0xc9ddef
+const SELECTION = 0x2f9bff
+const TAP_SLOP = 12
+const TAP_TIME = 700
 
-export function createViewport(container: HTMLElement, template: TemplateId): ViewportHandle {
+export function createViewport(container: HTMLElement, options: ViewportOptions): ViewportHandle {
+  const { callbacks } = options
+
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(BACKGROUND)
-  scene.fog = new THREE.Fog(BACKGROUND, 260, 950)
+  scene.fog = new THREE.Fog(HORIZON, 200, 720)
 
-  const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 4000)
-  camera.position.set(42, 34, 42)
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.5, 6000)
+  camera.position.set(62, 31, 62)
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap
   container.appendChild(renderer.domElement)
 
-  scene.add(new THREE.HemisphereLight(0xdfe9f5, 0x33373d, 0.85))
-  const sun = new THREE.DirectionalLight(0xffffff, 1.15)
-  sun.position.set(70, 140, 55)
-  scene.add(sun)
+  // ---------- sky ----------
 
-  const textures: THREE.Texture[] = []
-  scene.add(buildPlace(template, renderer, textures))
+  const skyTexture = createSkyTexture()
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(2600, 40, 20),
+    new THREE.MeshBasicMaterial({
+      map: skyTexture,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    }),
+  )
+  sky.renderOrder = -1
+  scene.add(sky)
+
+  // ---------- light ----------
+
+  scene.add(new THREE.HemisphereLight(0xeaf5ff, 0x71767e, 1.15))
+
+  // Light from the upper right and slightly behind, so parts throw a shadow
+  // to the left of the camera and still show a lit face.
+  const sunOffset = new THREE.Vector3(170, 210, -80)
+  const sun = new THREE.DirectionalLight(0xfff6e6, 2.1)
+  sun.position.copy(sunOffset)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.radius = 2
+  sun.shadow.bias = -0.0004
+  sun.shadow.normalBias = 0.08
+  sun.shadow.camera.left = -150
+  sun.shadow.camera.right = 150
+  sun.shadow.camera.top = 150
+  sun.shadow.camera.bottom = -150
+  sun.shadow.camera.near = 1
+  sun.shadow.camera.far = 700
+  sun.shadow.camera.updateProjectionMatrix()
+  scene.add(sun)
+  scene.add(sun.target)
+
+  // ---------- ground ----------
+
+  const ground = buildGround(options.template, renderer)
+  if (ground.plate) scene.add(ground.plate)
+  ground.extras.forEach((object) => scene.add(object))
+  const textures = ground.textures
+  const plate = ground.plate
+
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+
+  // ---------- parts ----------
+
+  const partsGroup = new THREE.Group()
+  scene.add(partsGroup)
+  const partMeshes = new Map<string, THREE.Mesh>()
+  let outline: THREE.LineSegments | null = null
+  let selectedId: string | null = options.selectedId
+  let placing = options.placing
+
+  const clearOutline = () => {
+    if (!outline) return
+    outline.removeFromParent()
+    outline.geometry.dispose()
+    disposeMaterial(outline.material)
+    outline = null
+  }
+
+  /** Roblox draws a blue box around the selected part; so do we. */
+  const paintOutline = () => {
+    clearOutline()
+    if (!selectedId) return
+    const mesh = partMeshes.get(selectedId)
+    if (!mesh) return
+    const size = mesh.userData.size as [number, number, number]
+    const box = new THREE.BoxGeometry(size[0] + 0.35, size[1] + 0.35, size[2] + 0.35)
+    outline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(box),
+      new THREE.LineBasicMaterial({
+        color: SELECTION,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.95,
+      }),
+    )
+    box.dispose()
+    outline.renderOrder = 20
+    mesh.add(outline)
+  }
+
+  const syncParts = (parts: Part[]) => {
+    const seen = new Set<string>()
+    for (const part of parts) {
+      seen.add(part.id)
+      const existing = partMeshes.get(part.id)
+      if (existing) {
+        existing.position.set(part.position[0], part.position[1], part.position[2])
+        continue
+      }
+      const mesh = createPartMesh(part)
+      partMeshes.set(part.id, mesh)
+      partsGroup.add(mesh)
+    }
+    for (const [id, mesh] of [...partMeshes]) {
+      if (seen.has(id)) continue
+      partsGroup.remove(mesh)
+      disposeMesh(mesh)
+      partMeshes.delete(id)
+    }
+    paintOutline()
+  }
+
+  syncParts(options.parts)
+
+  // ---------- camera controls ----------
 
   const controls = new OrbitControls(camera, renderer.domElement)
   controls.target.set(0, 0, 0)
   controls.enableDamping = true
   controls.dampingFactor = 0.09
   controls.minDistance = 6
-  controls.maxDistance = PLATE_SIZE * 1.1
-  controls.minPolarAngle = 0.12
+  controls.maxDistance = options.template === 'empty' ? 700 : PLATE_SIZE * 1.2
+  controls.minPolarAngle = 0.1
   controls.maxPolarAngle = Math.PI / 2 - 0.04
   controls.screenSpacePanning = false
   controls.update()
+
+  // ---------- taps ----------
+
+  const raycaster = new THREE.Raycaster()
+  const ndc = new THREE.Vector2()
+  const activePointers = new Set<number>()
+  let multiTouch = false
+  let startX = 0
+  let startY = 0
+  let startTime = 0
+
+  const aim = (clientX: number, clientY: number) => {
+    const rect = renderer.domElement.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) return
+    ndc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    )
+    raycaster.setFromCamera(ndc, camera)
+  }
+
+  const onPointerDown = (event: PointerEvent) => {
+    activePointers.add(event.pointerId)
+    if (activePointers.size > 1) {
+      multiTouch = true
+      return
+    }
+    multiTouch = false
+    startX = event.clientX
+    startY = event.clientY
+    startTime = performance.now()
+  }
+
+  const onPointerUp = (event: PointerEvent) => {
+    const wasMulti = multiTouch
+    activePointers.delete(event.pointerId)
+    if (activePointers.size > 0) return
+    multiTouch = false
+    // Pinching or dragging is a camera move, never a tap.
+    if (wasMulti) return
+    const moved = Math.hypot(event.clientX - startX, event.clientY - startY)
+    if (moved > TAP_SLOP || performance.now() - startTime > TAP_TIME) return
+
+    aim(event.clientX, event.clientY)
+
+    if (placing) {
+      const point = new THREE.Vector3()
+      const hit = plate ? raycaster.intersectObject(plate, false)[0] : undefined
+      let resolved = false
+      if (hit) {
+        point.copy(hit.point)
+        resolved = true
+      } else if (raycaster.ray.intersectPlane(groundPlane, point)) {
+        resolved = true
+      }
+      if (!resolved) return
+      callbacks.onPlace(snapPlacement(point.x, point.z))
+      return
+    }
+
+    const hit = raycaster.intersectObjects([...partMeshes.values()], false)[0]
+    const id: unknown = hit?.object.userData.partId
+    callbacks.onSelect(typeof id === 'string' ? id : null)
+  }
+
+  const onPointerCancel = (event: PointerEvent) => {
+    activePointers.delete(event.pointerId)
+    if (activePointers.size === 0) multiTouch = false
+  }
+
+  const dom = renderer.domElement
+  dom.addEventListener('pointerdown', onPointerDown)
+  dom.addEventListener('pointerup', onPointerUp)
+  dom.addEventListener('pointercancel', onPointerCancel)
+
+  // ---------- size + frame loop ----------
 
   const resize = () => {
     const width = container.clientWidth || 1
@@ -57,129 +268,445 @@ export function createViewport(container: HTMLElement, template: TemplateId): Vi
 
   renderer.setAnimationLoop(() => {
     controls.update()
+    // Keep the shadow box centred on what the camera is looking at, so parts
+    // near the user get crisp shadows instead of a blur across the whole plate.
+    sun.position.copy(controls.target).add(sunOffset)
+    sun.target.position.copy(controls.target)
+    sun.target.updateMatrixWorld()
     renderer.render(scene, camera)
   })
 
   return {
+    syncParts,
+    setSelected(id) {
+      selectedId = id
+      paintOutline()
+    },
+    setPlacing(next) {
+      placing = next
+      dom.style.cursor = next ? 'crosshair' : ''
+    },
     dispose() {
       renderer.setAnimationLoop(null)
       observer.disconnect()
+      dom.removeEventListener('pointerdown', onPointerDown)
+      dom.removeEventListener('pointerup', onPointerUp)
+      dom.removeEventListener('pointercancel', onPointerCancel)
       controls.dispose()
+      clearOutline()
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh
         if (!mesh.isMesh) return
         mesh.geometry.dispose()
-        const material = mesh.material
-        if (Array.isArray(material)) material.forEach((entry) => entry.dispose())
-        else material.dispose()
+        disposeMaterial(mesh.material)
       })
       textures.forEach((texture) => texture.dispose())
+      skyTexture.dispose()
       renderer.dispose()
-      renderer.domElement.remove()
+      dom.remove()
     },
   }
 }
 
-function buildPlace(
-  template: TemplateId,
-  renderer: THREE.WebGLRenderer,
-  textures: THREE.Texture[],
-): THREE.Group {
-  const group = new THREE.Group()
+type Ground = {
+  plate: THREE.Mesh | null
+  extras: THREE.Object3D[]
+  textures: THREE.Texture[]
+}
 
-  const side = new THREE.MeshStandardMaterial({ color: 0x7c8087, roughness: 0.96, metalness: 0 })
-  const top = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0 })
-
-  if (template === 'baseplate') {
-    const texture = createStudTexture(renderer.capabilities.getMaxAnisotropy())
-    textures.push(texture)
-    top.map = texture
-  } else {
-    top.color.set(0x75787d)
+/** Builds the ground for a template: studded plate, smooth plate, or open floor. */
+function buildGround(template: TemplateId, renderer: THREE.WebGLRenderer): Ground {
+  if (template === 'empty') {
+    const gridTexture = createSmoothTexture('#a9b4c1', renderer.capabilities.getMaxAnisotropy(), EMPTY_FLOOR)
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(EMPTY_FLOOR, EMPTY_FLOOR),
+      new THREE.MeshStandardMaterial({ map: gridTexture, roughness: 1, metalness: 0 }),
+    )
+    floor.rotation.x = -Math.PI / 2
+    floor.receiveShadow = true
+    return { plate: floor, extras: [], textures: [gridTexture] }
   }
 
-  const surface = new THREE.Mesh(
+  const textures: THREE.Texture[] = []
+  const side = new THREE.MeshStandardMaterial({ color: 0x8f949b, roughness: 0.95, metalness: 0 })
+  const top = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 })
+  const anisotropy = renderer.capabilities.getMaxAnisotropy()
+
+  if (template === 'baseplate') {
+    const studs = createStudTextures(anisotropy)
+    textures.push(studs.color, studs.height)
+    top.map = studs.color
+    top.bumpMap = studs.height
+    top.bumpScale = 0.6
+  } else {
+    const flat = createSmoothTexture('#b2b6bc', anisotropy, PLATE_SIZE)
+    textures.push(flat)
+    top.map = flat
+    top.bumpMap = null
+  }
+
+  const plate = new THREE.Mesh(
     new THREE.BoxGeometry(PLATE_SIZE, PLATE_HEIGHT, PLATE_SIZE),
     [side, side, top, side, side, side],
   )
-  surface.position.y = -PLATE_HEIGHT / 2
-  group.add(surface)
+  plate.position.y = -PLATE_HEIGHT / 2
+  plate.receiveShadow = true
 
-  return group
+  return { plate, extras: [], textures }
 }
 
 /**
- * Paints one 4×4-stud tile of Roblox's studded baseplate: grey plastic, faint
- * one-stud seams, a stronger seam every four studs, and a raised-looking stud
- * centred in every cell. Tiled across the plate it reads exactly like the
- * baseplate you get in Studio, and costs one quad instead of a quarter of a
- * million stud meshes.
+ * Paints one 4×4-stud tile of the Roblox baseplate — plastic grain, seams at
+ * every stud, a stronger seam at the tile edge, and a stud with a lit top and
+ * a soft contact shadow in every cell — plus a matching height map so the
+ * studs catch the sun. Tiled 128 times across the plate this reads like the
+ * real baseplate and costs one quad instead of a quarter of a million meshes.
  */
-function createStudTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const tileSize = STUDS_PER_TILE * PIXELS_PER_STUD
-  const canvas = document.createElement('canvas')
-  canvas.width = tileSize
-  canvas.height = tileSize
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('2D canvas is unavailable')
+function createStudTextures(maxAnisotropy: number): {
+  color: THREE.CanvasTexture
+  height: THREE.CanvasTexture
+} {
+  const colorCanvas = paintTile((ctx) => {
+    ctx.fillStyle = '#b9bcc2'
+    ctx.fillRect(0, 0, TILE_PIXELS, TILE_PIXELS)
 
-  ctx.fillStyle = '#a8abb1'
-  ctx.fillRect(0, 0, tileSize, tileSize)
-
-  // Seams between studs, plus a darker line every four studs.
-  for (let i = 0; i <= STUDS_PER_TILE; i += 1) {
-    const at = i * PIXELS_PER_STUD
-    const major = i === 0 || i === STUDS_PER_TILE
-    ctx.strokeStyle = major ? 'rgba(32,36,42,0.22)' : 'rgba(32,36,42,0.10)'
-    ctx.lineWidth = major ? 4 : 2
-    ctx.beginPath()
-    ctx.moveTo(at + 1, 0)
-    ctx.lineTo(at + 1, tileSize)
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.moveTo(0, at + 1)
-    ctx.lineTo(tileSize, at + 1)
-    ctx.stroke()
-  }
-
-  // Roblox's studs are a little over a third of a stud across.
-  const radius = PIXELS_PER_STUD * 0.215
-
-  for (let x = 0; x < STUDS_PER_TILE; x += 1) {
-    for (let y = 0; y < STUDS_PER_TILE; y += 1) {
-      const cx = x * PIXELS_PER_STUD + PIXELS_PER_STUD / 2
-      const cy = y * PIXELS_PER_STUD + PIXELS_PER_STUD / 2
-
-      // Contact shadow, offset away from the light.
-      ctx.beginPath()
-      ctx.arc(cx + radius * 0.16, cy + radius * 0.2, radius * 1.2, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(26,29,34,0.24)'
-      ctx.fill()
-
-      // The stud body, lit from the upper left.
-      const body = ctx.createRadialGradient(
-        cx - radius * 0.38,
-        cy - radius * 0.42,
-        radius * 0.08,
-        cx,
-        cy,
-        radius,
-      )
-      body.addColorStop(0, '#d3d6db')
-      body.addColorStop(0.55, '#b8bbc0')
-      body.addColorStop(1, '#969aa0')
-      ctx.beginPath()
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2)
-      ctx.fillStyle = body
-      ctx.fill()
+    // Plastic grain, so the plate is not a flat vector fill up close.
+    for (let i = 0; i < 2600; i += 1) {
+      const x = Math.random() * TILE_PIXELS
+      const y = Math.random() * TILE_PIXELS
+      ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.055)' : 'rgba(44,48,54,0.05)'
+      ctx.fillRect(x, y, 2, 2)
     }
-  }
+
+    // Grooves between studs: a dark line with a highlight on its right.
+    for (let i = 0; i <= STUDS_PER_TILE; i += 1) {
+      const at = i * PIXELS_PER_STUD
+      const edge = i === 0 || i === STUDS_PER_TILE
+      ctx.fillStyle = edge ? 'rgba(52,57,64,0.26)' : 'rgba(52,57,64,0.12)'
+      ctx.fillRect(at - (edge ? 2 : 1), 0, edge ? 4 : 2, TILE_PIXELS)
+      ctx.fillRect(0, at - (edge ? 2 : 1), TILE_PIXELS, edge ? 4 : 2)
+      ctx.fillStyle = 'rgba(255,255,255,0.20)'
+      ctx.fillRect(at + (edge ? 3 : 2), 0, 1.5, TILE_PIXELS)
+      ctx.fillRect(0, at + (edge ? 3 : 2), TILE_PIXELS, 1.5)
+    }
+
+    // Roblox studs are a little over half a stud across.
+    const radius = PIXELS_PER_STUD * 0.275
+
+    for (let x = 0; x < STUDS_PER_TILE; x += 1) {
+      for (let y = 0; y < STUDS_PER_TILE; y += 1) {
+        const cx = x * PIXELS_PER_STUD + PIXELS_PER_STUD / 2
+        const cy = y * PIXELS_PER_STUD + PIXELS_PER_STUD / 2
+
+        // Contact shadow, thrown away from the light in the upper left.
+        const shadow = ctx.createRadialGradient(
+          cx + radius * 0.2,
+          cy + radius * 0.24,
+          radius * 0.72,
+          cx + radius * 0.2,
+          cy + radius * 0.24,
+          radius * 1.3,
+        )
+        shadow.addColorStop(0, 'rgba(36,40,47,0.30)')
+        shadow.addColorStop(1, 'rgba(36,40,47,0)')
+        ctx.beginPath()
+        ctx.arc(cx + radius * 0.2, cy + radius * 0.24, radius * 1.3, 0, Math.PI * 2)
+        ctx.fillStyle = shadow
+        ctx.fill()
+
+        // The stud wall, visible as a rim around the lit top face.
+        ctx.beginPath()
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2)
+        ctx.fillStyle = '#9aa0a7'
+        ctx.fill()
+
+        // Top face, offset up and left so the wall shows on the shadow side.
+        const faceX = cx - radius * 0.07
+        const faceY = cy - radius * 0.1
+        const faceR = radius * 0.88
+        const face = ctx.createRadialGradient(
+          faceX - faceR * 0.4,
+          faceY - faceR * 0.45,
+          faceR * 0.08,
+          faceX,
+          faceY,
+          faceR,
+        )
+        face.addColorStop(0, '#e4e7ec')
+        face.addColorStop(0.55, '#c8ccd2')
+        face.addColorStop(1, '#aeb2b9')
+        ctx.beginPath()
+        ctx.arc(faceX, faceY, faceR, 0, Math.PI * 2)
+        ctx.fillStyle = face
+        ctx.fill()
+
+        // A thin highlight along the top-left of the wall, and a shade on the
+        // bottom-right, finishes the round plastic look.
+        ctx.beginPath()
+        ctx.arc(cx, cy, radius * 0.96, Math.PI * 1.08, Math.PI * 1.82)
+        ctx.strokeStyle = 'rgba(255,255,255,0.42)'
+        ctx.lineWidth = 2
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.arc(cx, cy, radius * 0.96, Math.PI * 0.1, Math.PI * 0.85)
+        ctx.strokeStyle = 'rgba(44,49,56,0.24)'
+        ctx.lineWidth = 2
+        ctx.stroke()
+      }
+    }
+  })
+
+  const heightCanvas = paintTile((ctx) => {
+    ctx.fillStyle = '#595959'
+    ctx.fillRect(0, 0, TILE_PIXELS, TILE_PIXELS)
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'
+    for (let i = 0; i <= STUDS_PER_TILE; i += 1) {
+      const at = i * PIXELS_PER_STUD
+      ctx.fillRect(at - 1, 0, 2, TILE_PIXELS)
+      ctx.fillRect(0, at - 1, TILE_PIXELS, 2)
+    }
+
+    const radius = PIXELS_PER_STUD * 0.275
+    ctx.filter = 'blur(1.4px)'
+    for (let x = 0; x < STUDS_PER_TILE; x += 1) {
+      for (let y = 0; y < STUDS_PER_TILE; y += 1) {
+        const cx = x * PIXELS_PER_STUD + PIXELS_PER_STUD / 2
+        const cy = y * PIXELS_PER_STUD + PIXELS_PER_STUD / 2
+        ctx.beginPath()
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2)
+        ctx.fillStyle = '#d4d4d4'
+        ctx.fill()
+
+        const top = ctx.createRadialGradient(cx, cy, radius * 0.1, cx, cy, radius * 0.86)
+        top.addColorStop(0, '#f4f4f4')
+        top.addColorStop(1, '#dcdcdc')
+        ctx.beginPath()
+        ctx.arc(cx, cy, radius * 0.86, 0, Math.PI * 2)
+        ctx.fillStyle = top
+        ctx.fill()
+      }
+    }
+    ctx.filter = 'none'
+  })
+
+  const color = new THREE.CanvasTexture(colorCanvas)
+  color.wrapS = THREE.RepeatWrapping
+  color.wrapT = THREE.RepeatWrapping
+  color.repeat.set(PLATE_SIZE / STUDS_PER_TILE, PLATE_SIZE / STUDS_PER_TILE)
+  color.anisotropy = maxAnisotropy
+  color.colorSpace = THREE.SRGBColorSpace
+
+  const height = new THREE.CanvasTexture(heightCanvas)
+  height.wrapS = THREE.RepeatWrapping
+  height.wrapT = THREE.RepeatWrapping
+  height.repeat.set(PLATE_SIZE / STUDS_PER_TILE, PLATE_SIZE / STUDS_PER_TILE)
+  height.anisotropy = maxAnisotropy
+  height.colorSpace = THREE.NoColorSpace
+
+  return { color, height }
+}
+
+/** A smooth plastic plate with a readable 4-stud grid, used by flat and empty. */
+function createSmoothTexture(
+  baseColor: string,
+  maxAnisotropy: number,
+  size: number,
+): THREE.CanvasTexture {
+  const canvas = paintTile((ctx) => {
+    ctx.fillStyle = baseColor
+    ctx.fillRect(0, 0, TILE_PIXELS, TILE_PIXELS)
+
+    for (let i = 0; i < 1800; i += 1) {
+      const x = Math.random() * TILE_PIXELS
+      const y = Math.random() * TILE_PIXELS
+      ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(44,48,54,0.045)'
+      ctx.fillRect(x, y, 2, 2)
+    }
+
+    // Stud lines: a groove with a light lip on the far side.
+    ctx.fillStyle = 'rgba(44,50,58,0.24)'
+    ctx.fillRect(0, 0, TILE_PIXELS, 7)
+    ctx.fillRect(0, 0, 7, TILE_PIXELS)
+    ctx.fillStyle = 'rgba(255,255,255,0.28)'
+    ctx.fillRect(0, 7, TILE_PIXELS, 3)
+    ctx.fillRect(7, 0, 3, TILE_PIXELS)
+
+    // Half-stud hints, just enough to read the scale.
+    ctx.fillStyle = 'rgba(50,56,64,0.09)'
+    for (let i = 1; i < STUDS_PER_TILE; i += 1) {
+      const at = i * PIXELS_PER_STUD
+      ctx.fillRect(at, 0, 3, TILE_PIXELS)
+      ctx.fillRect(0, at, TILE_PIXELS, 3)
+    }
+  })
 
   const texture = new THREE.CanvasTexture(canvas)
   texture.wrapS = THREE.RepeatWrapping
   texture.wrapT = THREE.RepeatWrapping
-  texture.repeat.set(PLATE_SIZE / STUDS_PER_TILE, PLATE_SIZE / STUDS_PER_TILE)
+  texture.repeat.set(size / STUDS_PER_TILE, size / STUDS_PER_TILE)
   texture.anisotropy = maxAnisotropy
   texture.colorSpace = THREE.SRGBColorSpace
   return texture
+}
+
+function paintTile(paint: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = TILE_PIXELS
+  canvas.height = TILE_PIXELS
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('2D canvas is unavailable')
+  paint(ctx)
+  return canvas
+}
+
+/** A studio sky: deep blue overhead fading to haze at the horizon, with clouds. */
+function createSkyTexture(): THREE.CanvasTexture {
+  const width = 2048
+  const height = 1024
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('2D canvas is unavailable')
+
+  const horizonY = height * 0.53
+  const sky = ctx.createLinearGradient(0, 0, 0, horizonY)
+  sky.addColorStop(0, '#123f7d')
+  sky.addColorStop(0.3, '#2f74b8')
+  sky.addColorStop(0.55, '#4d90ce')
+  sky.addColorStop(0.78, '#8bbde6')
+  sky.addColorStop(1, '#c9ddef')
+  ctx.fillStyle = sky
+  ctx.fillRect(0, 0, width, horizonY + 1)
+
+  ctx.fillStyle = '#c9ddef'
+  ctx.fillRect(0, horizonY, width, height - horizonY)
+
+  // Cumulus, drawn three times across so it wraps cleanly around the dome.
+  for (let offset = -1; offset <= 1; offset += 1) {
+    for (let i = 0; i < 24; i += 1) {
+      const cx = (i * 137.3 + ((i * 53.7) % 91)) % width
+      // Two thirds of the clouds sit just above the horizon, where the
+      // camera actually sees them, the rest break up the high blue.
+      const band = i % 3 === 0 ? 0.14 : 0.4
+      const cy = height * (band + ((i * 29.1) % 11) / 100)
+      const rx = 58 + ((i * 41.7) % 130)
+      const ry = rx * (0.3 + ((i * 17.3) % 12) / 100)
+      const alpha = 0.55 + ((i * 13.1) % 35) / 100
+      drawCloud(ctx, cx + offset * width, cy, rx, ry, alpha)
+    }
+  }
+
+  // Haze sitting on the horizon line.
+  const haze = ctx.createLinearGradient(0, horizonY - height * 0.1, 0, horizonY)
+  haze.addColorStop(0, 'rgba(201,221,239,0)')
+  haze.addColorStop(1, 'rgba(201,221,239,0.55)')
+  ctx.fillStyle = haze
+  ctx.fillRect(0, horizonY - height * 0.1, width, height * 0.1)
+
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.anisotropy = 4
+  return texture
+}
+
+function drawCloud(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  alpha: number,
+): void {
+  for (let puff = 0; puff < 3; puff += 1) {
+    const px = cx + (puff - 1) * rx * 0.44
+    const py = cy - (puff === 1 ? ry * 0.2 : 0)
+    const radius = puff === 1 ? rx : rx * 0.74
+    const height = puff === 1 ? ry : ry * 0.82
+    ctx.save()
+    ctx.translate(px, py)
+    ctx.scale(1, height / radius)
+    const gradient = ctx.createRadialGradient(0, 0, radius * 0.12, 0, 0, radius)
+    gradient.addColorStop(0, `rgba(255,255,255,${alpha})`)
+    gradient.addColorStop(0.55, `rgba(255,255,255,${alpha * 0.55})`)
+    gradient.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = gradient
+    ctx.beginPath()
+    ctx.arc(0, 0, radius, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  }
+}
+
+function createPartMesh(part: Part): THREE.Mesh {
+  const material = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(part.color),
+    roughness: 0.52,
+    metalness: 0.04,
+  })
+  const mesh = new THREE.Mesh(partGeometry(part), material)
+  mesh.position.set(part.position[0], part.position[1], part.position[2])
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  mesh.userData.partId = part.id
+  mesh.userData.size = [part.size[0], part.size[1], part.size[2]]
+  return mesh
+}
+
+function partGeometry(part: Part): THREE.BufferGeometry {
+  const [sx, sy, sz] = part.size
+  switch (part.shape) {
+    case 'block':
+      return new THREE.BoxGeometry(sx, sy, sz)
+    case 'sphere':
+      return new THREE.SphereGeometry(Math.min(sx, sy, sz) / 2, 32, 24)
+    case 'cylinder':
+      return new THREE.CylinderGeometry(sx / 2, sx / 2, sy, 32)
+    case 'wedge':
+      return wedgeGeometry(sx, sy, sz)
+  }
+}
+
+/** A Roblox WedgePart: vertical back, flat bottom, one slope down to the front. */
+function wedgeGeometry(sx: number, sy: number, sz: number): THREE.BufferGeometry {
+  const hx = sx / 2
+  const hy = sy / 2
+  const hz = sz / 2
+
+  const a: Vec3 = [-hx, -hy, hz]
+  const b: Vec3 = [hx, -hy, hz]
+  const c: Vec3 = [-hx, -hy, -hz]
+  const d: Vec3 = [hx, -hy, -hz]
+  const e: Vec3 = [-hx, hy, -hz]
+  const f: Vec3 = [hx, hy, -hz]
+
+  const triangles: Vec3[] = [
+    e, f, d, e, d, c, // back wall
+    a, d, b, a, c, d, // bottom, wound to face down
+    e, a, b, e, b, f, // slope
+    c, a, e, // left
+    d, f, b, // right
+  ]
+
+  const positions = new Float32Array(triangles.length * 3)
+  triangles.forEach((vertex, index) => {
+    positions[index * 3] = vertex[0]
+    positions[index * 3 + 1] = vertex[1]
+    positions[index * 3 + 2] = vertex[2]
+  })
+
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+function disposeMesh(mesh: THREE.Mesh): void {
+  mesh.geometry.dispose()
+  disposeMaterial(mesh.material)
+}
+
+function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
+  if (Array.isArray(material)) material.forEach((entry) => entry.dispose())
+  else material.dispose()
 }

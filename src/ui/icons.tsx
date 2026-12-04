@@ -1,4 +1,5 @@
-import type { SVGProps } from 'react'
+import type { ComponentType, SVGProps } from 'react'
+import type { PartShape } from '../types'
 
 export type IconProps = SVGProps<SVGSVGElement> & { size?: number }
 
@@ -121,3 +122,32 @@ export const PlusIcon = (props: IconProps) => (
     <path d="M12 5v14M5 12h14" />
   </Svg>
 )
+
+export const SphereIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="12" r="8.5" />
+    <ellipse cx="12" cy="12" rx="8.5" ry="3.4" />
+    <path d="M12 3.5v17" />
+  </Svg>
+)
+
+export const CylinderIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <ellipse cx="12" cy="6.5" rx="7.5" ry="3" />
+    <path d="M4.5 6.5v11c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-11" />
+  </Svg>
+)
+
+export const WedgeIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 19V8l16 11z" />
+    <path d="M4 8h16" />
+  </Svg>
+)
+
+export const PART_ICONS: Record<PartShape, ComponentType<IconProps>> = {
+  block: CubeIcon,
+  sphere: SphereIcon,
+  cylinder: CylinderIcon,
+  wedge: WedgeIcon,
+}

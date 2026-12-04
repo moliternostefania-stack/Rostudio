@@ -1,6 +1,22 @@
-import { ChevronDownIcon, CubeIcon, LayersIcon, PeopleIcon, SunIcon } from './icons'
+import { TEMPLATE_LABEL } from '../templates'
+import type { Part, TemplateId } from '../types'
+import {
+  ChevronDownIcon,
+  CubeIcon,
+  LayersIcon,
+  PART_ICONS,
+  PeopleIcon,
+  SunIcon,
+} from './icons'
 
-export function Explorer() {
+type Props = {
+  template: TemplateId
+  parts: Part[]
+  selectedId: string | null
+  onSelect: (id: string | null) => void
+}
+
+export function Explorer({ template, parts, selectedId, onSelect }: Props) {
   return (
     <div className="tree" aria-label="Explorer tree">
       <div className="row">
@@ -12,13 +28,36 @@ export function Explorer() {
         </span>
         <span>Workspace</span>
       </div>
-      <div className="row child">
-        <span className="row-chev" />
-        <span className="row-icon">
-          <CubeIcon size={16} />
-        </span>
-        <span>Baseplate</span>
-      </div>
+
+      {template !== 'empty' && (
+        <div className="row child">
+          <span className="row-chev" />
+          <span className="row-icon">
+            <CubeIcon size={16} />
+          </span>
+          <span>{TEMPLATE_LABEL[template]}</span>
+        </div>
+      )}
+
+      {parts.map((part) => {
+        const Icon = PART_ICONS[part.shape]
+        return (
+          <button
+            key={part.id}
+            type="button"
+            className="row child row-btn"
+            aria-pressed={part.id === selectedId}
+            onClick={() => onSelect(part.id)}
+          >
+            <span className="row-chev" />
+            <span className="row-icon">
+              <Icon size={16} />
+            </span>
+            <span>{part.name}</span>
+          </button>
+        )
+      })}
+
       <div className="row">
         <span className="row-chev" />
         <span className="row-icon">
@@ -33,7 +72,12 @@ export function Explorer() {
         </span>
         <span>Players</span>
       </div>
-      <p className="caption">No parts added yet.</p>
+
+      <p className="caption">
+        {parts.length === 0
+          ? 'No parts yet. Use Insert to add a block, sphere, cylinder or wedge.'
+          : `${parts.length} ${parts.length === 1 ? 'part' : 'parts'} in the workspace.`}
+      </p>
     </div>
   )
 }

@@ -1,9 +1,27 @@
-export type TemplateId = 'baseplate'
+export type TemplateId = 'baseplate' | 'flat' | 'empty'
+
+export type PartShape = 'block' | 'sphere' | 'cylinder' | 'wedge'
+
+/** A point or a size in studs: x, y, z. */
+export type Vec3 = [number, number, number]
+
+export type Part = {
+  id: string
+  name: string
+  shape: PartShape
+  /** Centre of the part, in studs. */
+  position: Vec3
+  /** Bounding size, in studs. */
+  size: Vec3
+  /** BrickColor-style hex, e.g. #a3a2a5. */
+  color: string
+}
 
 export type Project = {
   id: string
   name: string
   template: TemplateId
+  parts: Part[]
   updatedAt: number
 }
 
