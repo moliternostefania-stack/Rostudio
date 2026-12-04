@@ -7,14 +7,17 @@ export type PlacePoint = { x: number; z: number }
 
 export type ViewportCallbacks = {
   onSelect: (id: string | null) => void
-  onPlace: (point: PlacePoint) => void
+  onGroundPick: (point: PlacePoint) => void
 }
 
 export type ViewportOptions = {
   template: TemplateId
   parts: Part[]
   selectedId: string | null
+  /** A part is being inserted, so a tap on the ground drops a new part. */
   placing: boolean
+  /** A part is selected and the Move tool is active, so a tap moves it. */
+  moving: boolean
   callbacks: ViewportCallbacks
 }
 
@@ -22,6 +25,7 @@ export type ViewportHandle = {
   syncParts: (parts: Part[]) => void
   setSelected: (id: string | null) => void
   setPlacing: (placing: boolean) => void
+  setMoving: (moving: boolean) => void
   dispose: () => void
 }
 
@@ -110,6 +114,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   let outline: THREE.LineSegments | null = null
   let selectedId: string | null = options.selectedId
   let placing = options.placing
+  let moving = options.moving
 
   const clearOutline = () => {
     if (!outline) return
@@ -147,7 +152,21 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       seen.add(part.id)
       const existing = partMeshes.get(part.id)
       if (existing) {
+        const signature = partSignature(part)
+        if (existing.userData.signature !== signature) {
+          existing.geometry.dispose()
+          existing.geometry = partGeometry(part)
+          existing.userData.signature = signature
+          existing.userData.size = [part.size[0], part.size[1], part.size[2]]
+        }
         existing.position.set(part.position[0], part.position[1], part.position[2])
+        existing.rotation.set(
+          THREE.MathUtils.degToRad(part.rotation[0]),
+          THREE.MathUtils.degToRad(part.rotation[1]),
+          THREE.MathUtils.degToRad(part.rotation[2]),
+        )
+        const material = existing.material as THREE.MeshStandardMaterial
+        material.color.set(part.color)
         continue
       }
       const mesh = createPartMesh(part)
@@ -222,7 +241,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
 
     aim(event.clientX, event.clientY)
 
-    if (placing) {
+    if (placing || moving) {
       const point = new THREE.Vector3()
       const hit = plate ? raycaster.intersectObject(plate, false)[0] : undefined
       let resolved = false
@@ -233,7 +252,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
         resolved = true
       }
       if (!resolved) return
-      callbacks.onPlace(snapPlacement(point.x, point.z))
+      callbacks.onGroundPick(snapPlacement(point.x, point.z))
       return
     }
 
@@ -284,7 +303,11 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     },
     setPlacing(next) {
       placing = next
-      dom.style.cursor = next ? 'crosshair' : ''
+      dom.style.cursor = next ? 'crosshair' : moving ? 'move' : ''
+    },
+    setMoving(next) {
+      moving = next
+      dom.style.cursor = next ? 'move' : placing ? 'crosshair' : ''
     },
     dispose() {
       renderer.setAnimationLoop(null)
@@ -646,11 +669,22 @@ function createPartMesh(part: Part): THREE.Mesh {
   })
   const mesh = new THREE.Mesh(partGeometry(part), material)
   mesh.position.set(part.position[0], part.position[1], part.position[2])
+  mesh.rotation.set(
+    THREE.MathUtils.degToRad(part.rotation[0]),
+    THREE.MathUtils.degToRad(part.rotation[1]),
+    THREE.MathUtils.degToRad(part.rotation[2]),
+  )
   mesh.castShadow = true
   mesh.receiveShadow = true
   mesh.userData.partId = part.id
   mesh.userData.size = [part.size[0], part.size[1], part.size[2]]
+  mesh.userData.signature = partSignature(part)
   return mesh
+}
+
+/** Changes whenever the geometry has to be rebuilt: the shape or the size. */
+function partSignature(part: Part): string {
+  return `${part.shape}:${part.size[0]}x${part.size[1]}x${part.size[2]}`
 }
 
 function partGeometry(part: Part): THREE.BufferGeometry {

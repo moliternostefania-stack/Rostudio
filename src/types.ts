@@ -13,6 +13,8 @@ export type Part = {
   position: Vec3
   /** Bounding size, in studs. */
   size: Vec3
+  /** Rotation in degrees around x, y and z. */
+  rotation: Vec3
   /** BrickColor-style hex, e.g. #a3a2a5. */
   color: string
 }

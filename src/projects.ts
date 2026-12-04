@@ -62,12 +62,14 @@ function parsePart(value: unknown): Part | null {
   const position = parseVec3(candidate.position)
   const size = parseVec3(candidate.size)
   if (!position || !size) return null
+  const rotation = parseVec3(candidate.rotation) ?? [0, 0, 0]
   return {
     id: candidate.id,
     name: typeof candidate.name === 'string' ? candidate.name : 'Part',
     shape,
     position,
     size,
+    rotation,
     color: typeof candidate.color === 'string' ? candidate.color : '#a3a2a5',
   }
 }

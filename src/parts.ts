@@ -5,6 +5,30 @@ export const STUD_GRID = 4
 export const PLATE_SIZE = 512
 const PLATE_HALF = PLATE_SIZE / 2
 
+/** Steps the Move and Scale tools nudge a part by. */
+export const MOVE_STEP = STUD_GRID
+export const SCALE_STEP = STUD_GRID
+const MIN_SIZE = 1
+const MAX_SIZE = 512
+
+export type BrickColor = { name: string; hex: string }
+
+/** A handful of Roblox BrickColors for the colour picker. */
+export const BRICK_COLORS: BrickColor[] = [
+  { name: 'Medium stone grey', hex: '#a3a2a5' },
+  { name: 'Institutional white', hex: '#f2f3f3' },
+  { name: 'Really black', hex: '#1b2a34' },
+  { name: 'Bright red', hex: '#c4281c' },
+  { name: 'Bright orange', hex: '#d86b1a' },
+  { name: 'Bright yellow', hex: '#f5cd30' },
+  { name: 'Bright green', hex: '#4b974b' },
+  { name: 'Bright blue', hex: '#0d69ac' },
+  { name: 'Bright violet', hex: '#6b327c' },
+  { name: 'Bright pink', hex: '#e68aa4' },
+  { name: 'Reddish brown', hex: '#6b3f24' },
+  { name: 'Dark stone grey', hex: '#635f62' },
+]
+
 export type PartSpec = {
   shape: PartShape
   label: string
@@ -47,6 +71,7 @@ export function createPart(shape: PartShape, x: number, z: number, existing: Par
     // The part rests on the ground: its centre sits half a part above it.
     position: [x, spec.size[1] / 2, z],
     size: [spec.size[0], spec.size[1], spec.size[2]],
+    rotation: [0, 0, 0],
     color: spec.color,
   }
 }
@@ -58,6 +83,53 @@ export function duplicatePart(part: Part, existing: Part[]): Part {
     name: nextName(part.shape, existing),
     position: [part.position[0] + STUD_GRID, part.position[1], part.position[2] + STUD_GRID],
   }
+}
+
+/** Moves a part to an exact stud position, keeping it above the ground. */
+export function setPosition(part: Part, axis: 0 | 1 | 2, value: number): Part {
+  const position: Vec3 = [part.position[0], part.position[1], part.position[2]]
+  if (axis === 1) {
+    position[1] = clamp(value, part.size[1] / 2, 400)
+  } else {
+    position[axis] = clamp(value, -PLATE_HALF + 1, PLATE_HALF - 1)
+  }
+  return { ...part, position }
+}
+
+/** Nudges a part along one axis; the Move tool passes a 4-stud step. */
+export function nudgePosition(part: Part, axis: 0 | 1 | 2, delta: number): Part {
+  return setPosition(part, axis, part.position[axis] + delta)
+}
+
+/**
+ * Resizes a part. Vertical growth keeps the bottom where it was, so a part on
+ * the plate stays on the plate instead of sinking into it.
+ */
+export function setSize(
+  part: Part,
+  axis: 0 | 1 | 2,
+  value: number,
+  minimum = MIN_SIZE,
+): Part {
+  const size: Vec3 = [part.size[0], part.size[1], part.size[2]]
+  const next = clamp(Math.round(value * 100) / 100, minimum, MAX_SIZE)
+  const growth = next - size[axis]
+  size[axis] = next
+  const position: Vec3 = [part.position[0], part.position[1], part.position[2]]
+  if (axis === 1) position[1] = Math.max(next / 2, position[1] + growth / 2)
+  return { ...part, size, position }
+}
+
+/** The Scale tool: whole 4-stud steps, never smaller than one step. */
+export function nudgeSize(part: Part, axis: 0 | 1 | 2, delta: number): Part {
+  return setSize(part, axis, part.size[axis] + delta, STUD_GRID)
+}
+
+/** Rotates a part in 90° steps around the vertical axis. */
+export function rotatePart(part: Part, degrees: number): Part {
+  const rotation: Vec3 = [part.rotation[0], part.rotation[1], part.rotation[2]]
+  rotation[1] = ((rotation[1] + degrees) % 360 + 360) % 360
+  return { ...part, rotation }
 }
 
 function nextName(shape: PartShape, existing: Part[]): string {

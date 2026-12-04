@@ -1,10 +1,20 @@
 import { useState } from 'react'
-import { createPart, duplicatePart, getSpec } from '../parts'
+import {
+  createPart,
+  duplicatePart,
+  getSpec,
+  nudgePosition,
+  nudgeSize,
+  rotatePart,
+  setPosition,
+  setSize,
+} from '../parts'
 import { TEMPLATE_LABEL } from '../templates'
 import type { Part, PartShape, Project, Tool } from '../types'
 import { Viewport } from '../viewport/Viewport'
 import { Explorer } from './Explorer'
 import { InsertSheet } from './InsertSheet'
+import { PartToolTray } from './PartToolTray'
 import { PropertiesPanel } from './PropertiesPanel'
 import { PublishSheet } from './PublishSheet'
 import { TopBar } from './TopBar'
@@ -12,6 +22,7 @@ import { ToolRail } from './ToolRail'
 import { CloseIcon, LayersIcon, SlidersIcon } from './icons'
 
 type Panel = 'explorer' | 'properties'
+type Axis = 0 | 1 | 2
 
 type Props = {
   project: Project
@@ -29,17 +40,31 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const [publishOpen, setPublishOpen] = useState(false)
 
   const selectedPart = parts.find((part) => part.id === selectedId) ?? null
+  const moving = tool === 'move' && selectedPart !== null
 
   const commitParts = (next: Part[]) => {
     setParts(next)
     onChange({ ...project, parts: next, updatedAt: Date.now() })
   }
 
-  const placePart = ({ x, z }: { x: number; z: number }) => {
-    if (!insertShape) return
-    const part = createPart(insertShape, x, z, parts)
-    commitParts([...parts, part])
-    setSelectedId(part.id)
+  const updateSelected = (mutate: (part: Part) => Part) => {
+    if (!selectedId) return
+    commitParts(parts.map((part) => (part.id === selectedId ? mutate(part) : part)))
+  }
+
+  const groundPick = ({ x, z }: { x: number; z: number }) => {
+    if (insertShape) {
+      const part = createPart(insertShape, x, z, parts)
+      commitParts([...parts, part])
+      setSelectedId(part.id)
+      return
+    }
+    if (tool === 'move' && selectedPart) {
+      updateSelected((part) => ({
+        ...part,
+        position: [x, part.position[1], z],
+      }))
+    }
   }
 
   const selectTool = (next: Tool) => {
@@ -75,9 +100,11 @@ export function AppShell({ project, onBack, onChange }: Props) {
 
   const hint = insertShape
     ? `Tap the ground to place a ${getSpec(insertShape).label.toLowerCase()}`
-    : selectedPart
-      ? `${selectedPart.name} selected`
-      : 'Drag to orbit · Two fingers to pan · Pinch to zoom'
+    : moving && selectedPart
+      ? `Tap the ground to move ${selectedPart.name}`
+      : selectedPart
+        ? `${selectedPart.name} selected`
+        : 'Drag to orbit · Two fingers to pan · Pinch to zoom'
 
   return (
     <div className="studio">
@@ -94,8 +121,9 @@ export function AppShell({ project, onBack, onChange }: Props) {
           parts={parts}
           selectedId={selectedId}
           placing={insertShape !== null}
+          moving={moving}
           onSelect={setSelectedId}
-          onPlace={placePart}
+          onGroundPick={groundPick}
         />
         <ToolRail tool={tool} onSelect={selectTool} />
 
@@ -115,6 +143,20 @@ export function AppShell({ project, onBack, onChange }: Props) {
             <SlidersIcon size={20} />
           </button>
         </div>
+
+        {!panel && selectedPart && (tool === 'move' || tool === 'rotate' || tool === 'scale') && (
+          <PartToolTray
+            tool={tool}
+            part={selectedPart}
+            onNudge={(axis: Axis, delta: number) =>
+              updateSelected((part) => nudgePosition(part, axis, delta))
+            }
+            onRotate={(degrees: number) => updateSelected((part) => rotatePart(part, degrees))}
+            onScale={(axis: Axis, delta: number) =>
+              updateSelected((part) => nudgeSize(part, axis, delta))
+            }
+          />
+        )}
 
         <p className="hint">{hint}</p>
 
@@ -150,7 +192,14 @@ export function AppShell({ project, onBack, onChange }: Props) {
                     onSelect={setSelectedId}
                   />
                 ) : (
-                  <PropertiesPanel part={selectedPart} />
+                  <PropertiesPanel
+                    part={selectedPart}
+                    onPosition={(axis, value) =>
+                      updateSelected((part) => setPosition(part, axis, value))
+                    }
+                    onSize={(axis, value) => updateSelected((part) => setSize(part, axis, value))}
+                    onColor={(color) => updateSelected((part) => ({ ...part, color }))}
+                  />
                 )}
               </div>
             </aside>

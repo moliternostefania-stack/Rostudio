@@ -7,18 +7,27 @@ type Props = {
   parts: Part[]
   selectedId: string | null
   placing: boolean
+  moving: boolean
   onSelect: (id: string | null) => void
-  onPlace: (point: { x: number; z: number }) => void
+  onGroundPick: (point: { x: number; z: number }) => void
 }
 
-export function Viewport({ template, parts, selectedId, placing, onSelect, onPlace }: Props) {
+export function Viewport({
+  template,
+  parts,
+  selectedId,
+  placing,
+  moving,
+  onSelect,
+  onGroundPick,
+}: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const handleRef = useRef<ViewportHandle | null>(null)
-  const callbacksRef = useRef({ onSelect, onPlace })
-  const latestRef = useRef({ parts, selectedId, placing })
+  const callbacksRef = useRef({ onSelect, onGroundPick })
+  const latestRef = useRef({ parts, selectedId, placing, moving })
 
-  callbacksRef.current = { onSelect, onPlace }
-  latestRef.current = { parts, selectedId, placing }
+  callbacksRef.current = { onSelect, onGroundPick }
+  latestRef.current = { parts, selectedId, placing, moving }
 
   useEffect(() => {
     const host = hostRef.current
@@ -28,9 +37,10 @@ export function Viewport({ template, parts, selectedId, placing, onSelect, onPla
       parts: latestRef.current.parts,
       selectedId: latestRef.current.selectedId,
       placing: latestRef.current.placing,
+      moving: latestRef.current.moving,
       callbacks: {
         onSelect: (id) => callbacksRef.current.onSelect(id),
-        onPlace: (point) => callbacksRef.current.onPlace(point),
+        onGroundPick: (point) => callbacksRef.current.onGroundPick(point),
       },
     })
     handleRef.current = handle
@@ -51,6 +61,10 @@ export function Viewport({ template, parts, selectedId, placing, onSelect, onPla
   useEffect(() => {
     handleRef.current?.setPlacing(placing)
   }, [placing])
+
+  useEffect(() => {
+    handleRef.current?.setMoving(moving)
+  }, [moving])
 
   return <div className="viewport" ref={hostRef} />
 }
