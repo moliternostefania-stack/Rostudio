@@ -1,0 +1,123 @@
+import type { SVGProps } from 'react'
+
+export type IconProps = SVGProps<SVGSVGElement> & { size?: number }
+
+function Svg({ size = 20, children, ...rest }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...rest}
+    >
+      {children}
+    </svg>
+  )
+}
+
+export const ChevronLeftIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M15 5l-7 7 7 7" />
+  </Svg>
+)
+
+export const ChevronDownIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M6 9l6 6 6-6" />
+  </Svg>
+)
+
+export const CursorIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M6 4l12 7-5.2 1.4L11 19z" />
+  </Svg>
+)
+
+export const MoveIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 3v18M3 12h18" />
+    <path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" />
+  </Svg>
+)
+
+export const RotateIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M20 12a8 8 0 1 1-2.4-5.7" />
+    <path d="M20 4v5h-5" />
+  </Svg>
+)
+
+export const ScaleIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
+    <path d="M14 14l6 6M20 14.5V20h-5.5" />
+  </Svg>
+)
+
+export const CubeIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" />
+    <path d="M12 12l8-4.5M12 12L4 7.5M12 12v9" />
+  </Svg>
+)
+
+export const CopyIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5.5 15.5V6a2 2 0 0 1 2-2h9" />
+  </Svg>
+)
+
+export const TrashIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 7h16M9.5 7V5h5v2M6.5 7l.9 13h9.2l.9-13" />
+  </Svg>
+)
+
+export const LayersIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 3.5l8.5 4.6L12 12.7 3.5 8.1z" />
+    <path d="M3.5 12.6l8.5 4.6 8.5-4.6" />
+  </Svg>
+)
+
+export const SlidersIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 8h9M19 8h1M4 16h3M13 16h7" />
+    <circle cx="16" cy="8" r="2.2" />
+    <circle cx="10" cy="16" r="2.2" />
+  </Svg>
+)
+
+export const SunIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4" />
+  </Svg>
+)
+
+export const PeopleIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="10" cy="8.5" r="3" />
+    <path d="M4.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5" />
+    <path d="M16 6.2a3 3 0 0 1 0 5.6M17.5 14.4c1.6.7 2.7 2.2 2.7 4.1" />
+  </Svg>
+)
+
+export const CloseIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M6 6l12 12M18 6L6 18" />
+  </Svg>
+)
+
+export const PlusIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 5v14M5 12h14" />
+  </Svg>
+)
