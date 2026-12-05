@@ -12,16 +12,20 @@ const AXES: { axis: Axis; label: string }[] = [
 type Props = {
   tool: Tool
   part: Part
+  /** Edits go to every selected part. */
+  count: number
   onNudge: (axis: Axis, delta: number) => void
   onRotate: (degrees: number) => void
   onScale: (axis: Axis, delta: number) => void
 }
 
 /** The on-screen handles for the Move, Rotate and Scale tools. */
-export function PartToolTray({ tool, part, onNudge, onRotate, onScale }: Props) {
+export function PartToolTray({ tool, part, count, onNudge, onRotate, onScale }: Props) {
+  const who = count > 1 ? `${count} parts` : part.name
+
   if (tool === 'rotate') {
     return (
-      <div className="parttray" role="group" aria-label={`Rotate ${part.name}`}>
+      <div className="parttray" role="group" aria-label={`Rotate ${who}`}>
         <span className="parttray-title">Rotate · 90° steps</span>
         <div className="parttray-row">
           <button
@@ -48,9 +52,9 @@ export function PartToolTray({ tool, part, onNudge, onRotate, onScale }: Props) 
   const title = move ? 'Move' : 'Scale'
 
   return (
-    <div className="parttray" role="group" aria-label={`${title} ${part.name}`}>
+    <div className="parttray" role="group" aria-label={`${title} ${who}`}>
       <span className="parttray-title">
-        {title} · {step}-stud steps
+        {title} · {step}-stud steps · {who}
       </span>
       <div className="parttray-row">
         {AXES.map(({ axis, label }) => (

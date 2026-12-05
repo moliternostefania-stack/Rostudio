@@ -12,9 +12,12 @@ type Vec3Tuple = [number, number, number]
 
 type StoredPart = {
   name: string
+  shape: string
   position: Vec3Tuple
   size: Vec3Tuple
   rotation: Vec3Tuple
+  color: string
+  material: string
 }
 
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo' })
@@ -420,4 +423,63 @@ test('a mistyped size is one undoable step, in the field and in the view', async
   await closePanel(page)
   await captureFrame(page, 'reapplied')
   expect(await frameDiff(page, 'wrong', 'reapplied', box)).toBeLessThan(400)
+})
+
+test('a multi-selection edits together, copy and paste is one step, and the camera jumps between views', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+
+  // A second part, so there is something to select besides Block 1.
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Corner wedge/ }).click()
+  await page.mouse.click(300, 470)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+
+  const inserted = await savedParts(page)
+  expect(inserted.map((part) => part.shape)).toEqual(['block', 'cornerWedge'])
+  expect(inserted.every((part) => part.material === 'SmoothPlastic')).toBe(true)
+
+  // Multi turns taps into additions, so both parts are selected at once. The
+  // part just inserted is already selected, so its row is tapped first to clear
+  // the selection and then again to add it to Block 1.
+  await page.getByRole('button', { name: 'Multi' }).click()
+  await openPanel(page, 'Explorer')
+  await drawer(page).getByRole('button', { name: 'Corner wedge 1' }).click()
+  await drawer(page).getByRole('button', { name: 'Block 1' }).click()
+  await drawer(page).getByRole('button', { name: 'Corner wedge 1' }).click()
+  await openPanel(page, 'Properties')
+  await expect(page.locator('.prop-name')).toHaveText('2 parts selected')
+
+  // Material and colour go to the whole selection, not just one part.
+  await page.getByRole('button', { name: 'Neon' }).click()
+  await expect
+    .poll(async () => (await savedParts(page)).map((part) => part.material))
+    .toEqual(['Neon', 'Neon'])
+  await page.getByRole('button', { name: 'Bright red' }).click()
+  await expect
+    .poll(async () => (await savedParts(page)).map((part) => part.color))
+    .toEqual(['#c4281c', '#c4281c'])
+  await closePanel(page)
+
+  // Copy then Paste adds a copy of both parts, and one undo takes it back.
+  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByRole('button', { name: 'Paste', exact: true }).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(4)
+  await undo(page).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+  await redo(page).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(4)
+
+  // The camera buttons reframe the view, which shows up in the canvas pixels.
+  const box = await canvasBox(page)
+  await captureFrame(page, 'before-view')
+  await page.getByRole('button', { name: 'Top view' }).click()
+  await page.waitForTimeout(900)
+  await captureFrame(page, 'top-view')
+  expect(await frameDiff(page, 'before-view', 'top-view', box)).toBeGreaterThan(2000)
+  await page.getByRole('button', { name: 'Isometric view' }).click()
+  await page.waitForTimeout(900)
+  await captureFrame(page, 'iso-view')
+  expect(await frameDiff(page, 'top-view', 'iso-view', box)).toBeGreaterThan(2000)
 })

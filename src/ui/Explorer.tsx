@@ -12,11 +12,13 @@ import {
 type Props = {
   template: TemplateId
   parts: Part[]
-  selectedId: string | null
-  onSelect: (id: string | null) => void
+  selectedIds: string[]
+  /** Taps grow the selection instead of replacing it. */
+  multi: boolean
+  onSelect: (id: string | null, additive: boolean) => void
 }
 
-export function Explorer({ template, parts, selectedId, onSelect }: Props) {
+export function Explorer({ template, parts, selectedIds, multi, onSelect }: Props) {
   return (
     <div className="tree" aria-label="Explorer tree">
       <div className="row">
@@ -41,13 +43,14 @@ export function Explorer({ template, parts, selectedId, onSelect }: Props) {
 
       {parts.map((part) => {
         const Icon = PART_ICONS[part.shape]
+        const chosen = selectedIds.includes(part.id)
         return (
           <button
             key={part.id}
             type="button"
             className="row child row-btn"
-            aria-pressed={part.id === selectedId}
-            onClick={() => onSelect(part.id)}
+            aria-pressed={chosen}
+            onClick={() => onSelect(part.id, multi)}
           >
             <span className="row-chev" />
             <span className="row-icon">
@@ -75,7 +78,7 @@ export function Explorer({ template, parts, selectedId, onSelect }: Props) {
 
       <p className="caption">
         {parts.length === 0
-          ? 'No parts yet. Use Insert to add a block, sphere, cylinder or wedge.'
+          ? 'No parts yet. Use Insert to add a block, sphere, cylinder, wedge or corner wedge.'
           : `${parts.length} ${parts.length === 1 ? 'part' : 'parts'} in the workspace.`}
       </p>
     </div>

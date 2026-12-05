@@ -1,4 +1,4 @@
-import type { Part, PartShape, Vec3 } from './types'
+import type { Part, PartMaterial, PartShape, Vec3 } from './types'
 
 /** Parts snap to a 4-stud grid, like a Roblox baseplate drawn out in 4×4 tiles. */
 export const STUD_GRID = 4
@@ -13,7 +13,7 @@ const MAX_SIZE = 512
 
 export type BrickColor = { name: string; hex: string }
 
-/** A handful of Roblox BrickColors for the colour picker. */
+/** A handful of Roblox BrickColors for the quick colour row. */
 export const BRICK_COLORS: BrickColor[] = [
   { name: 'Medium stone grey', hex: '#a3a2a5' },
   { name: 'Institutional white', hex: '#f2f3f3' },
@@ -29,6 +29,30 @@ export const BRICK_COLORS: BrickColor[] = [
   { name: 'Dark stone grey', hex: '#635f62' },
 ]
 
+/** How each material is drawn, and what it becomes in the .rbxlx export. */
+export type MaterialSpec = {
+  id: PartMaterial
+  label: string
+  roughness: number
+  metalness: number
+  /** Below 1 the part is see-through. */
+  opacity: number
+  /** 0 for none; a Neon part glows in its own colour. */
+  glow: number
+}
+
+export const MATERIALS: MaterialSpec[] = [
+  { id: 'SmoothPlastic', label: 'Plastic', roughness: 0.52, metalness: 0.04, opacity: 1, glow: 0 },
+  { id: 'Neon', label: 'Neon', roughness: 0.45, metalness: 0, opacity: 1, glow: 0.85 },
+  { id: 'Glass', label: 'Glass', roughness: 0.06, metalness: 0, opacity: 0.34, glow: 0 },
+  { id: 'Metal', label: 'Metal', roughness: 0.26, metalness: 1, opacity: 1, glow: 0 },
+  { id: 'Wood', label: 'Wood', roughness: 0.94, metalness: 0, opacity: 1, glow: 0 },
+]
+
+export function getMaterial(id: PartMaterial): MaterialSpec {
+  return MATERIALS.find((material) => material.id === id) ?? MATERIALS[0]
+}
+
 export type PartSpec = {
   shape: PartShape
   label: string
@@ -42,6 +66,7 @@ export const PART_SPECS: PartSpec[] = [
   { shape: 'sphere', label: 'Sphere', size: [4, 4, 4], color: '#c4281c' },
   { shape: 'cylinder', label: 'Cylinder', size: [4, 4, 4], color: '#0d69ac' },
   { shape: 'wedge', label: 'Wedge', size: [4, 4, 4], color: '#f5cd30' },
+  { shape: 'cornerWedge', label: 'Corner wedge', size: [4, 4, 4], color: '#4b974b' },
 ]
 
 export function getSpec(shape: PartShape): PartSpec {
@@ -71,6 +96,7 @@ export function sameParts(a: Part[], b: Part[]): boolean {
       part.id === other.id &&
       part.shape === other.shape &&
       part.color === other.color &&
+      part.material === other.material &&
       part.size.every((value, axis) => value === other.size[axis]) &&
       part.position.every((value, axis) => value === other.position[axis]) &&
       part.rotation.every((value, axis) => value === other.rotation[axis])
@@ -89,6 +115,7 @@ export function createPart(shape: PartShape, x: number, z: number, existing: Par
     size: [spec.size[0], spec.size[1], spec.size[2]],
     rotation: [0, 0, 0],
     color: spec.color,
+    material: 'SmoothPlastic',
   }
 }
 
@@ -98,6 +125,35 @@ export function duplicatePart(part: Part, existing: Part[]): Part {
     id: createId(),
     name: nextName(part.shape, existing),
     position: [part.position[0] + STUD_GRID, part.position[1], part.position[2] + STUD_GRID],
+  }
+}
+
+/** Fresh copies of every chosen part, keeping the group's shape and offset. */
+export function duplicateParts(parts: Part[], ids: string[]): Part[] {
+  const chosen = parts.filter((part) => ids.includes(part.id))
+  const copies: Part[] = []
+  for (const part of chosen) {
+    const copy = duplicatePart(part, [...parts, ...copies])
+    copies.push(copy)
+  }
+  return copies
+}
+
+/** The box around a set of parts, which is where the handles sit for a group. */
+export function boundsOf(parts: Part[]): { centre: Vec3; size: Vec3 } | null {
+  if (parts.length === 0) return null
+  const min: Vec3 = [Infinity, Infinity, Infinity]
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity]
+  for (const part of parts) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      const half = part.size[axis] / 2
+      min[axis] = Math.min(min[axis], part.position[axis] - half)
+      max[axis] = Math.max(max[axis], part.position[axis] + half)
+    }
+  }
+  return {
+    centre: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2],
+    size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
   }
 }
 
@@ -144,8 +200,12 @@ export function nudgeSize(part: Part, axis: 0 | 1 | 2, delta: number): Part {
 /** Rotates a part in 90° steps around the vertical axis. */
 export function rotatePart(part: Part, degrees: number): Part {
   const rotation: Vec3 = [part.rotation[0], part.rotation[1], part.rotation[2]]
-  rotation[1] = ((rotation[1] + degrees) % 360 + 360) % 360
+  rotation[1] = (((rotation[1] + degrees) % 360) + 360) % 360
   return { ...part, rotation }
+}
+
+export function setMaterial(part: Part, material: PartMaterial): Part {
+  return { ...part, material }
 }
 
 function nextName(shape: PartShape, existing: Part[]): string {

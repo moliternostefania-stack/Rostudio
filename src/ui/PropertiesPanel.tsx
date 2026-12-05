@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react'
-import { BRICK_COLORS, getSpec } from '../parts'
-import type { Part } from '../types'
+import { BRICK_COLORS, MATERIALS, getSpec } from '../parts'
+import type { Part, PartMaterial } from '../types'
 import { SlidersIcon } from './icons'
 
 type Axis = 0 | 1 | 2
 
 type Props = {
   part: Part | null
+  /** How many parts the selection holds; edits go to all of them. */
+  count: number
   /** `session` changes each time a field is focused, so a whole entry is one undo step. */
   onPosition: (axis: Axis, value: number, session: number) => void
   onSize: (axis: Axis, value: number, session: number) => void
   onColor: (hex: string) => void
+  onMaterial: (material: PartMaterial) => void
 }
 
 const AXES: { axis: Axis; label: string }[] = [
@@ -65,7 +68,7 @@ function NumberField({ label, value, min, max, onCommit }: FieldProps) {
   )
 }
 
-export function PropertiesPanel({ part, onPosition, onSize, onColor }: Props) {
+export function PropertiesPanel({ part, count, onPosition, onSize, onColor, onMaterial }: Props) {
   if (!part) {
     return (
       <div className="empty">
@@ -77,14 +80,17 @@ export function PropertiesPanel({ part, onPosition, onSize, onColor }: Props) {
   }
 
   const spec = getSpec(part.shape)
+  const group = count > 1
 
   return (
     <div className="props">
       <div className="prop-head">
         <span className="prop-swatch" style={{ background: part.color }} />
         <span>
-          <span className="prop-name">{part.name}</span>
-          <span className="prop-shape">{spec.label}</span>
+          <span className="prop-name">{group ? `${count} parts selected` : part.name}</span>
+          <span className="prop-shape">
+            {group ? `Shown: ${part.name}` : spec.label}
+          </span>
         </span>
       </div>
 
@@ -117,6 +123,23 @@ export function PropertiesPanel({ part, onPosition, onSize, onColor }: Props) {
       </section>
 
       <section className="prop-group">
+        <h3>Material</h3>
+        <div className="materials">
+          {MATERIALS.map((material) => (
+            <button
+              key={material.id}
+              className="material"
+              aria-label={material.label}
+              aria-pressed={part.material === material.id}
+              onClick={() => onMaterial(material.id)}
+            >
+              {material.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="prop-group">
         <h3>Colour</h3>
         <div className="palette">
           {BRICK_COLORS.map((brick) => (
@@ -131,14 +154,26 @@ export function PropertiesPanel({ part, onPosition, onSize, onColor }: Props) {
           ))}
         </div>
         <div className="prop-row">
+          <span className="prop-key">Custom</span>
+          <input
+            className="colorpick"
+            type="color"
+            aria-label="Custom colour"
+            value={part.color}
+            onChange={(event) => onColor(event.target.value)}
+          />
+        </div>
+        <div className="prop-row">
           <span className="prop-key">Hex</span>
           <span className="prop-val">{part.color.toUpperCase()}</span>
         </div>
-        <div className="prop-row">
-          <span className="prop-key">Material</span>
-          <span className="prop-val">SmoothPlastic</span>
-        </div>
       </section>
+
+      {group && (
+        <p className="prop-note">
+          Colour and material apply to all {count} selected parts; numbers edit {part.name}.
+        </p>
+      )}
 
       <p className="caption">
         The Move, Rotate and Scale tools snap to 4 studs; typed values are exact.

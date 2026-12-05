@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type MutableRefObject } from 'react'
 import type { Part, TemplateId, Tool } from '../types'
 import { createViewport, type ViewportHandle } from './createViewport'
 import type { GizmoChange } from './gizmo'
@@ -6,11 +6,14 @@ import type { GizmoChange } from './gizmo'
 type Props = {
   template: TemplateId
   parts: Part[]
-  selectedId: string | null
+  selectedIds: string[]
   placing: boolean
   moving: boolean
   tool: Tool
-  onSelect: (id: string | null) => void
+  multi: boolean
+  /** Camera moves and thumbnails, for the toolbar that sits over the view. */
+  apiRef: MutableRefObject<ViewportHandle | null>
+  onSelect: (id: string | null, additive: boolean) => void
   onGroundPick: (point: { x: number; z: number }) => void
   onGizmoStart: () => void
   onGizmoDrag: (change: GizmoChange) => void
@@ -20,10 +23,12 @@ type Props = {
 export function Viewport({
   template,
   parts,
-  selectedId,
+  selectedIds,
   placing,
   moving,
   tool,
+  multi,
+  apiRef,
   onSelect,
   onGroundPick,
   onGizmoStart,
@@ -31,12 +36,11 @@ export function Viewport({
   onGizmoEnd,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null)
-  const handleRef = useRef<ViewportHandle | null>(null)
   const callbacksRef = useRef({ onSelect, onGroundPick, onGizmoStart, onGizmoDrag, onGizmoEnd })
-  const latestRef = useRef({ parts, selectedId, placing, moving, tool })
+  const latestRef = useRef({ parts, selectedIds, placing, moving, tool, multi })
 
   callbacksRef.current = { onSelect, onGroundPick, onGizmoStart, onGizmoDrag, onGizmoEnd }
-  latestRef.current = { parts, selectedId, placing, moving, tool }
+  latestRef.current = { parts, selectedIds, placing, moving, tool, multi }
 
   useEffect(() => {
     const host = hostRef.current
@@ -44,44 +48,49 @@ export function Viewport({
     const handle = createViewport(host, {
       template,
       parts: latestRef.current.parts,
-      selectedId: latestRef.current.selectedId,
+      selectedIds: latestRef.current.selectedIds,
       placing: latestRef.current.placing,
       moving: latestRef.current.moving,
       tool: latestRef.current.tool,
+      multi: latestRef.current.multi,
       callbacks: {
-        onSelect: (id) => callbacksRef.current.onSelect(id),
+        onSelect: (id, additive) => callbacksRef.current.onSelect(id, additive),
         onGroundPick: (point) => callbacksRef.current.onGroundPick(point),
         onGizmoStart: () => callbacksRef.current.onGizmoStart(),
         onGizmoDrag: (change) => callbacksRef.current.onGizmoDrag(change),
         onGizmoEnd: () => callbacksRef.current.onGizmoEnd(),
       },
     })
-    handleRef.current = handle
+    apiRef.current = handle
     return () => {
       handle.dispose()
-      handleRef.current = null
+      apiRef.current = null
     }
-  }, [template])
+  }, [template, apiRef])
 
   useEffect(() => {
-    handleRef.current?.syncParts(parts)
-  }, [parts, template])
+    apiRef.current?.syncParts(parts)
+  }, [parts, template, apiRef])
 
   useEffect(() => {
-    handleRef.current?.setSelected(selectedId)
-  }, [selectedId, template])
+    apiRef.current?.setSelected(selectedIds)
+  }, [selectedIds, template, apiRef])
 
   useEffect(() => {
-    handleRef.current?.setPlacing(placing)
-  }, [placing])
+    apiRef.current?.setPlacing(placing)
+  }, [placing, apiRef])
 
   useEffect(() => {
-    handleRef.current?.setMoving(moving)
-  }, [moving])
+    apiRef.current?.setMoving(moving)
+  }, [moving, apiRef])
 
   useEffect(() => {
-    handleRef.current?.setTool(tool)
-  }, [tool])
+    apiRef.current?.setTool(tool)
+  }, [tool, apiRef])
+
+  useEffect(() => {
+    apiRef.current?.setMulti(multi)
+  }, [multi, apiRef])
 
   return <div className="viewport" ref={hostRef} />
 }

@@ -4,7 +4,10 @@ import {
   CopyIcon,
   CubeIcon,
   CursorIcon,
+  DuplicateIcon,
   MoveIcon,
+  MultiIcon,
+  PasteIcon,
   RotateIcon,
   ScaleIcon,
   TrashIcon,
@@ -22,16 +25,21 @@ const TRANSFORM_TOOLS: ToolSpec[] = [
 
 const PART_TOOLS: ToolSpec[] = [
   { id: 'part', label: 'Insert part', Icon: CubeIcon },
-  { id: 'duplicate', label: 'Duplicate', Icon: CopyIcon },
+  { id: 'duplicate', label: 'Duplicate', Icon: DuplicateIcon },
+  { id: 'copy', label: 'Copy', Icon: CopyIcon },
+  { id: 'paste', label: 'Paste', Icon: PasteIcon },
   { id: 'delete', label: 'Delete', Icon: TrashIcon },
 ]
 
 type Props = {
   tool: Tool
+  /** Taps add to the selection instead of replacing it. */
+  multi: boolean
   onSelect: (tool: Tool) => void
+  onToggleMulti: () => void
 }
 
-export function ToolRail({ tool, onSelect }: Props) {
+export function ToolRail({ tool, multi, onSelect, onToggleMulti }: Props) {
   const renderTool = (spec: ToolSpec) => (
     <button
       key={spec.id}
@@ -49,6 +57,15 @@ export function ToolRail({ tool, onSelect }: Props) {
       {TRANSFORM_TOOLS.map(renderTool)}
       <div className="tool-divider" />
       {PART_TOOLS.map(renderTool)}
+      <div className="tool-divider" />
+      <button
+        className="tool"
+        aria-label="Multi"
+        aria-pressed={multi}
+        onClick={onToggleMulti}
+      >
+        <MultiIcon size={20} />
+      </button>
     </div>
   )
 }

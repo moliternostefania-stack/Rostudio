@@ -1,13 +1,14 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { PLATE_SIZE, STUD_GRID, snapPlacement } from '../parts'
+import { PLATE_SIZE, STUD_GRID, getMaterial, snapPlacement } from '../parts'
 import type { Part, TemplateId, Tool, Vec3 } from '../types'
 import { createGizmo, type GizmoChange, type GizmoHit } from './gizmo'
 
 export type PlacePoint = { x: number; z: number }
 
 export type ViewportCallbacks = {
-  onSelect: (id: string | null) => void
+  /** `additive` is set when the tap should add to the selection. */
+  onSelect: (id: string | null, additive: boolean) => void
   onGroundPick: (point: PlacePoint) => void
   /** A drag handle was grabbed; the tool captures the part from here. */
   onGizmoStart: () => void
@@ -18,22 +19,33 @@ export type ViewportCallbacks = {
 export type ViewportOptions = {
   template: TemplateId
   parts: Part[]
-  selectedId: string | null
+  /** Every selected part; the handles sit on the box around all of them. */
+  selectedIds: string[]
   /** A part is being inserted, so a tap on the ground drops a new part. */
   placing: boolean
-  /** A part is selected and the Move tool is active, so a tap moves it. */
+  /** A selection exists and the Move tool is active, so a tap moves it. */
   moving: boolean
   /** Which transform tool owns the drag handles. */
   tool: Tool
+  /** Taps add to the selection instead of replacing it. */
+  multi: boolean
   callbacks: ViewportCallbacks
 }
 
+export type CameraView = 'top' | 'front' | 'iso'
+
 export type ViewportHandle = {
   syncParts: (parts: Part[]) => void
-  setSelected: (id: string | null) => void
+  setSelected: (ids: string[]) => void
   setPlacing: (placing: boolean) => void
   setMoving: (moving: boolean) => void
   setTool: (tool: Tool) => void
+  setMulti: (multi: boolean) => void
+  /** Points the camera at these parts and backs off until they fit. */
+  focus: (ids: string[]) => void
+  setView: (view: CameraView) => void
+  /** A small JPEG of what is on screen, for the places list. */
+  captureThumbnail: () => string | null
   dispose: () => void
 }
 
@@ -63,7 +75,12 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   const camera = new THREE.PerspectiveCamera(VIEWPORT_FOV, 1, 0.5, 6000)
   camera.position.set(START_CAMERA[0], START_CAMERA[1], START_CAMERA[2])
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    powerPreference: 'high-performance',
+    // Read back for place thumbnails right after a render.
+    preserveDrawingBuffer: true,
+  })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -123,54 +140,100 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   const partsGroup = new THREE.Group()
   scene.add(partsGroup)
   const partMeshes = new Map<string, THREE.Mesh>()
-  let outline: THREE.LineSegments | null = null
-  let selectedId: string | null = options.selectedId
+  const outlines = new Map<string, THREE.LineSegments>()
+  let selectedIds = options.selectedIds
   let placing = options.placing
   let moving = options.moving
   let tool = options.tool
+  let multi = options.multi
 
-  // The handles drawn on the selected part for Move, Rotate and Scale.
+  // The handles drawn around the selected parts for Move, Rotate and Scale.
   const gizmo = createGizmo(scene)
   const paintGizmo = () => {
-    const mesh = selectedId ? partMeshes.get(selectedId) : undefined
-    if (!mesh) {
+    const chosen = selectedIds
+      .map((id) => partMeshes.get(id))
+      .filter((mesh): mesh is THREE.Mesh => mesh !== undefined)
+    if (chosen.length === 0) {
       gizmo.update(null, tool)
       return
     }
+    const min: Vec3 = [Infinity, Infinity, Infinity]
+    const max: Vec3 = [-Infinity, -Infinity, -Infinity]
+    for (const mesh of chosen) {
+      const size = mesh.userData.size as Vec3
+      for (let axis = 0; axis < 3; axis += 1) {
+        const centre = mesh.position.getComponent(axis)
+        min[axis] = Math.min(min[axis], centre - size[axis] / 2)
+        max[axis] = Math.max(max[axis], centre + size[axis] / 2)
+      }
+    }
     gizmo.update(
-      { position: [mesh.position.x, mesh.position.y, mesh.position.z], size: mesh.userData.size as Vec3 },
+      {
+        position: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2],
+        size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
+      },
       tool,
     )
   }
 
-  const clearOutline = () => {
-    if (!outline) return
-    outline.removeFromParent()
-    outline.geometry.dispose()
-    disposeMaterial(outline.material)
-    outline = null
+  /** The box around every selected part, which is what the handles are centred on. */
+  const selectionBox = (): THREE.Box3 | null => {
+    const chosen = selectedIds
+      .map((id) => partMeshes.get(id))
+      .filter((mesh): mesh is THREE.Mesh => mesh !== undefined)
+    if (chosen.length === 0) return null
+    const box = new THREE.Box3()
+    for (const mesh of chosen) {
+      const size = mesh.userData.size as Vec3
+      box.expandByPoint(
+        new THREE.Vector3(
+          mesh.position.x - size[0] / 2,
+          mesh.position.y - size[1] / 2,
+          mesh.position.z - size[2] / 2,
+        ),
+      )
+      box.expandByPoint(
+        new THREE.Vector3(
+          mesh.position.x + size[0] / 2,
+          mesh.position.y + size[1] / 2,
+          mesh.position.z + size[2] / 2,
+        ),
+      )
+    }
+    return box
   }
 
-  /** Roblox draws a blue box around the selected part; so do we. */
-  const paintOutline = () => {
-    clearOutline()
-    if (!selectedId) return
-    const mesh = partMeshes.get(selectedId)
-    if (!mesh) return
-    const size = mesh.userData.size as [number, number, number]
-    const box = new THREE.BoxGeometry(size[0] + 0.35, size[1] + 0.35, size[2] + 0.35)
-    outline = new THREE.LineSegments(
-      new THREE.EdgesGeometry(box),
-      new THREE.LineBasicMaterial({
-        color: SELECTION,
-        depthTest: false,
-        transparent: true,
-        opacity: 0.95,
-      }),
-    )
-    box.dispose()
-    outline.renderOrder = 20
-    mesh.add(outline)
+  const clearOutlines = () => {
+    for (const outline of outlines.values()) {
+      outline.removeFromParent()
+      outline.geometry.dispose()
+      disposeMaterial(outline.material)
+    }
+    outlines.clear()
+  }
+
+  /** Roblox draws a blue box around every selected part; so do we. */
+  const paintOutlines = () => {
+    clearOutlines()
+    for (const id of selectedIds) {
+      const mesh = partMeshes.get(id)
+      if (!mesh) continue
+      const size = mesh.userData.size as [number, number, number]
+      const box = new THREE.BoxGeometry(size[0] + 0.35, size[1] + 0.35, size[2] + 0.35)
+      const outline = new THREE.LineSegments(
+        new THREE.EdgesGeometry(box),
+        new THREE.LineBasicMaterial({
+          color: SELECTION,
+          depthTest: false,
+          transparent: true,
+          opacity: 0.95,
+        }),
+      )
+      box.dispose()
+      outline.renderOrder = 20
+      mesh.add(outline)
+      outlines.set(id, outline)
+    }
   }
 
   const syncParts = (parts: Part[]) => {
@@ -192,8 +255,12 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
           THREE.MathUtils.degToRad(part.rotation[1]),
           THREE.MathUtils.degToRad(part.rotation[2]),
         )
-        const material = existing.material as THREE.MeshStandardMaterial
-        material.color.set(part.color)
+        if (existing.userData.material !== part.material) {
+          applyMaterial(existing.material as THREE.MeshStandardMaterial, part)
+          existing.userData.material = part.material
+        } else {
+          ;(existing.material as THREE.MeshStandardMaterial).color.set(part.color)
+        }
         continue
       }
       const mesh = createPartMesh(part)
@@ -206,7 +273,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       disposeMesh(mesh)
       partMeshes.delete(id)
     }
-    paintOutline()
+    paintOutlines()
     paintGizmo()
   }
 
@@ -281,9 +348,9 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   let drag: Drag | null = null
 
   const onGizmoDown = (event: PointerEvent) => {
-    if (!selectedId || placing) return
-    const mesh = partMeshes.get(selectedId)
-    if (!mesh) return
+    if (selectedIds.length === 0 || placing) return
+    const box = selectionBox()
+    if (!box) return
     aim(event.clientX, event.clientY)
     const hit = gizmo.hitTest(raycaster)
     if (!hit) return
@@ -292,7 +359,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     event.stopImmediatePropagation()
     controls.enabled = false
     dom.setPointerCapture(event.pointerId)
-    const centre = mesh.position.clone()
+    const centre = box.getCenter(new THREE.Vector3())
     drag = {
       hit,
       axisStart: axisDistance(raycaster.ray, centre, AXIS_VECTORS[hit.axis]),
@@ -383,7 +450,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
 
     const hit = raycaster.intersectObjects([...partMeshes.values()], false)[0]
     const id: unknown = hit?.object.userData.partId
-    callbacks.onSelect(typeof id === 'string' ? id : null)
+    callbacks.onSelect(typeof id === 'string' ? id : null, multi || event.shiftKey)
   }
 
   const onPointerCancel = (event: PointerEvent) => {
@@ -428,14 +495,55 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
 
   return {
     syncParts,
-    setSelected(id) {
-      selectedId = id
-      paintOutline()
+    setSelected(ids) {
+      selectedIds = ids
+      paintOutlines()
       paintGizmo()
     },
     setTool(next) {
       tool = next
       paintGizmo()
+    },
+    setMulti(next) {
+      multi = next
+    },
+    focus(ids) {
+      const chosen = ids
+        .map((id) => partMeshes.get(id))
+        .filter((mesh): mesh is THREE.Mesh => mesh !== undefined)
+      const box = new THREE.Box3()
+      for (const mesh of chosen) box.expandByObject(mesh)
+      if (chosen.length === 0) box.setFromCenterAndSize(controls.target, new THREE.Vector3(8, 8, 8))
+      const centre = box.getCenter(new THREE.Vector3())
+      const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 3)
+      const direction = camera.position.clone().sub(controls.target).normalize()
+      const distance = THREE.MathUtils.clamp(radius * 3.2, controls.minDistance, controls.maxDistance)
+      controls.target.copy(centre)
+      camera.position.copy(centre).addScaledVector(direction, distance)
+      controls.update()
+    },
+    setView(view) {
+      const centre = controls.target.clone()
+      const radius = camera.position.distanceTo(centre)
+      if (view === 'top') camera.position.set(centre.x, centre.y + radius, centre.z + 0.01)
+      else if (view === 'front') camera.position.set(centre.x, centre.y + radius * 0.12, centre.z + radius)
+      else camera.position.set(centre.x + radius * 0.62, centre.y + radius * 0.33, centre.z + radius * 0.62)
+      controls.update()
+    },
+    captureThumbnail() {
+      try {
+        renderer.render(scene, camera)
+        const source = renderer.domElement
+        const canvas = document.createElement('canvas')
+        canvas.width = 320
+        canvas.height = Math.max(1, Math.round((320 * source.height) / source.width))
+        const context = canvas.getContext('2d')
+        if (!context) return null
+        context.drawImage(source, 0, 0, canvas.width, canvas.height)
+        return canvas.toDataURL('image/jpeg', 0.6)
+      } catch {
+        return null
+      }
     },
     setPlacing(next) {
       placing = next
@@ -456,7 +564,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       dom.removeEventListener('pointerup', onPointerUp)
       dom.removeEventListener('pointercancel', onPointerCancel)
       controls.dispose()
-      clearOutline()
+      clearOutlines()
       gizmo.dispose()
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh
@@ -803,12 +911,7 @@ function drawCloud(
 }
 
 function createPartMesh(part: Part): THREE.Mesh {
-  const material = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(part.color),
-    roughness: 0.52,
-    metalness: 0.04,
-  })
-  const mesh = new THREE.Mesh(partGeometry(part), material)
+  const mesh = new THREE.Mesh(partGeometry(part), createPartMaterial(part))
   mesh.position.set(part.position[0], part.position[1], part.position[2])
   mesh.rotation.set(
     THREE.MathUtils.degToRad(part.rotation[0]),
@@ -820,10 +923,30 @@ function createPartMesh(part: Part): THREE.Mesh {
   mesh.userData.partId = part.id
   mesh.userData.size = [part.size[0], part.size[1], part.size[2]]
   mesh.userData.signature = partSignature(part)
+  mesh.userData.material = part.material
   return mesh
 }
 
-/** Changes whenever the geometry has to be rebuilt: the shape or the size. */
+function createPartMaterial(part: Part): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial()
+  applyMaterial(material, part)
+  return material
+}
+
+/** Roblox materials are a handful of surface looks; so are ours. */
+function applyMaterial(material: THREE.MeshStandardMaterial, part: Part): void {
+  const spec = getMaterial(part.material)
+  material.color.set(part.color)
+  material.roughness = spec.roughness
+  material.metalness = spec.metalness
+  material.transparent = spec.opacity < 1
+  material.opacity = spec.opacity
+  material.emissive.set(spec.glow > 0 ? part.color : '#000000')
+  material.emissiveIntensity = spec.glow
+  material.needsUpdate = true
+}
+
+/** Changes whenever the mesh has to be rebuilt: the shape or the size. */
 function partSignature(part: Part): string {
   return `${part.shape}:${part.size[0]}x${part.size[1]}x${part.size[2]}`
 }
@@ -839,7 +962,45 @@ function partGeometry(part: Part): THREE.BufferGeometry {
       return new THREE.CylinderGeometry(sx / 2, sx / 2, sy, 32)
     case 'wedge':
       return wedgeGeometry(sx, sy, sz)
+    case 'cornerWedge':
+      return cornerWedgeGeometry(sx, sy, sz)
   }
+}
+
+/**
+ * A Roblox CornerWedgePart: the apex sits over one corner, so two sides are
+ * vertical and two slope away to the bottom edges.
+ */
+function cornerWedgeGeometry(sx: number, sy: number, sz: number): THREE.BufferGeometry {
+  const hx = sx / 2
+  const hy = sy / 2
+  const hz = sz / 2
+
+  const a: Vec3 = [-hx, -hy, -hz]
+  const b: Vec3 = [hx, -hy, -hz]
+  const c: Vec3 = [hx, -hy, hz]
+  const d: Vec3 = [-hx, -hy, hz]
+  const p: Vec3 = [-hx, hy, -hz]
+
+  const triangles: Vec3[] = [
+    a, p, b, // vertical wall at -z
+    p, c, b, // slope down to the right
+    p, d, c, // slope down to the front
+    p, a, d, // vertical wall at -x
+    a, b, c, a, c, d, // bottom, wound to face down
+  ]
+
+  const positions = new Float32Array(triangles.length * 3)
+  triangles.forEach((vertex, index) => {
+    positions[index * 3] = vertex[0]
+    positions[index * 3 + 1] = vertex[1]
+    positions[index * 3 + 2] = vertex[2]
+  })
+
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.computeVertexNormals()
+  return geometry
 }
 
 /** A Roblox WedgePart: vertical back, flat bottom, one slope down to the front. */

@@ -3,20 +3,22 @@ import { Capacitor } from '@capacitor/core'
 import { App as DeviceApp } from '@capacitor/app'
 import {
   createPart,
-  duplicatePart,
+  duplicateParts,
   getSpec,
   nudgePosition,
   nudgeSize,
   rotatePart,
   sameParts,
+  setMaterial,
   setPosition,
   setSize,
   STUD_GRID,
 } from '../parts'
 import { usePartHistory } from '../history'
 import { TEMPLATE_LABEL } from '../templates'
-import type { Part, PartShape, Project, Tool } from '../types'
+import type { Part, PartMaterial, PartShape, Project, Tool, Vec3 } from '../types'
 import { Viewport } from '../viewport/Viewport'
+import type { ViewportHandle } from '../viewport/createViewport'
 import type { GizmoChange } from '../viewport/gizmo'
 import { Explorer } from './Explorer'
 import { InsertSheet } from './InsertSheet'
@@ -25,7 +27,14 @@ import { PropertiesPanel } from './PropertiesPanel'
 import { PublishSheet } from './PublishSheet'
 import { TopBar } from './TopBar'
 import { ToolRail } from './ToolRail'
-import { CloseIcon, LayersIcon, SlidersIcon } from './icons'
+import {
+  CloseIcon,
+  CubeIcon,
+  FocusIcon,
+  GridIcon,
+  LayersIcon,
+  SlidersIcon,
+} from './icons'
 
 type Panel = 'explorer' | 'properties'
 type Axis = 0 | 1 | 2
@@ -41,15 +50,35 @@ export function AppShell({ project, onBack, onChange }: Props) {
   // Read synchronously by the history, so back-to-back edits and undos always
   // start from the state the last one produced.
   const partsRef = useRef(parts)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [tool, setTool] = useState<Tool>('select')
   const [insertShape, setInsertShape] = useState<PartShape | null>(null)
   const [insertOpen, setInsertOpen] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
+  const [multi, setMulti] = useState(false)
+  const [clipboardCount, setClipboardCount] = useState(0)
 
-  const selectedPart = parts.find((part) => part.id === selectedId) ?? null
+  const clipboard = useRef<Part[]>([])
+  const pasteRound = useRef(0)
+  const viewportRef = useRef<ViewportHandle | null>(null)
+
+  const selectedParts = parts.filter((part) => selectedIds.includes(part.id))
+  const selectedPart = selectedParts[0] ?? null
   const moving = tool === 'move' && selectedPart !== null
+
+  /** Leaving the place stores it, with a fresh thumbnail for the places list. */
+  const leaveRef = useRef<() => void>(() => {})
+  leaveRef.current = () => {
+    const thumbnail = viewportRef.current?.captureThumbnail() ?? project.thumbnail
+    onChange({
+      ...project,
+      parts: partsRef.current,
+      updatedAt: Date.now(),
+      thumbnail: thumbnail ?? undefined,
+    })
+    onBack()
+  }
 
   // Android's back gesture closes what is open before it leaves the place.
   useEffect(() => {
@@ -69,13 +98,13 @@ export function AppShell({ project, onBack, onChange }: Props) {
         return
       }
       if (tool !== 'select') return setTool('select')
-      if (selectedId) return setSelectedId(null)
-      onBack()
+      if (selectedIds.length > 0) return setSelectedIds([])
+      leaveRef.current()
     }).then((listener) => {
       remove = () => void listener.remove()
     })
     return () => remove?.()
-  }, [panel, publishOpen, insertOpen, insertShape, tool, selectedId, onBack])
+  }, [panel, publishOpen, insertOpen, insertShape, tool, selectedIds])
 
   const { canUndo, canRedo, record, undo, redo } = usePartHistory()
 
@@ -85,7 +114,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     setParts(next)
     onChange({ ...project, parts: next, updatedAt: Date.now() })
     // A part can disappear under undo, so drop a selection that no longer exists.
-    setSelectedId((id) => (id && next.some((part) => part.id === id) ? id : null))
+    setSelectedIds((ids) => ids.filter((id) => next.some((part) => part.id === id)))
   }
 
   /** Applies an edit and remembers what it replaced, so it can be undone. */
@@ -106,27 +135,54 @@ export function AppShell({ project, onBack, onChange }: Props) {
     if (next) applyParts(next)
   }
 
+  /** Taps replace the selection, unless multi-select is on. */
+  const selectPart = (id: string | null, additive: boolean) => {
+    if (!id) {
+      setSelectedIds([])
+      return
+    }
+    if (!(additive || multi)) {
+      setSelectedIds([id])
+      return
+    }
+    setSelectedIds((ids) =>
+      ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id],
+    )
+  }
+
+  /** Applies an edit to every selected part, as one history step. */
+  const editSelected = (tag: string, edit: (part: Part) => Part) => {
+    commitParts(
+      partsRef.current.map((part) => (selectedIds.includes(part.id) ? edit(part) : part)),
+      tag,
+    )
+  }
+
   // A handle drag is one undo step. The snapshot is taken at the drag's first
-  // real change, and every update is measured from the part as it was when the
-  // drag began, so the whole gesture lands on one history entry.
-  const gizmoStart = useRef<Part | null>(null)
+  // real change, and every update is measured from the parts as they were when
+  // the drag began, so the whole gesture lands on one history entry.
+  const gizmoStart = useRef<Part[] | null>(null)
   const gizmoRecorded = useRef(false)
 
   const beginGizmo = () => {
-    gizmoStart.current = selectedPart
+    gizmoStart.current = partsRef.current.filter((part) => selectedIds.includes(part.id))
     gizmoRecorded.current = false
   }
 
   const dragGizmo = (change: GizmoChange) => {
     const start = gizmoStart.current
-    if (!start) return
-    const edited =
-      change.kind === 'move'
-        ? setPosition(start, change.axis, start.position[change.axis] + change.delta)
-        : change.kind === 'scale'
-          ? setSize(start, change.axis, start.size[change.axis] + change.delta, STUD_GRID)
-          : rotatePart(start, change.delta)
-    const next = partsRef.current.map((part) => (part.id === start.id ? edited : part))
+    if (!start || start.length === 0) return
+    const edited = new Map<string, Part>()
+    for (const part of start) {
+      const next =
+        change.kind === 'move'
+          ? setPosition(part, change.axis, part.position[change.axis] + change.delta)
+          : change.kind === 'scale'
+            ? setSize(part, change.axis, part.size[change.axis] + change.delta, STUD_GRID)
+            : rotatePart(part, change.delta)
+      edited.set(part.id, next)
+    }
+    const next = partsRef.current.map((part) => edited.get(part.id) ?? part)
     if (sameParts(partsRef.current, next)) return
     if (!gizmoRecorded.current) {
       record(partsRef.current, 'gizmo')
@@ -144,17 +200,40 @@ export function AppShell({ project, onBack, onChange }: Props) {
     if (insertShape) {
       const part = createPart(insertShape, x, z, parts)
       commitParts([...parts, part], 'insert')
-      setSelectedId(part.id)
+      setSelectedIds([part.id])
       return
     }
     if (tool === 'move' && selectedPart) {
-      commitParts(
-        parts.map((part) =>
-          part.id === selectedPart.id ? { ...part, position: [x, part.position[1], z] } : part,
-        ),
-        'move',
-      )
+      // The group keeps its shape: everything shifts by the tapped part's move.
+      const dx = x - selectedPart.position[0]
+      const dz = z - selectedPart.position[2]
+      editSelected('move', (part) => ({
+        ...part,
+        position: [part.position[0] + dx, part.position[1], part.position[2] + dz] as Vec3,
+      }))
     }
+  }
+
+  const copySelection = () => {
+    if (selectedParts.length === 0) return
+    clipboard.current = selectedParts.map((part) => ({ ...part }))
+    setClipboardCount(clipboard.current.length)
+    setTool('select')
+  }
+
+  const pasteClipboard = () => {
+    if (clipboard.current.length === 0) return
+    pasteRound.current += 1
+    const shift = STUD_GRID * pasteRound.current
+    const copies = duplicateParts(
+      clipboard.current,
+      clipboard.current.map((part) => part.id),
+    ).map((part) => ({
+      ...part,
+      position: [part.position[0] + shift, part.position[1], part.position[2] + shift] as Vec3,
+    }))
+    commitParts([...partsRef.current, ...copies], 'paste')
+    setSelectedIds(copies.map((copy) => copy.id))
   }
 
   const selectTool = (next: Tool) => {
@@ -164,25 +243,36 @@ export function AppShell({ project, onBack, onChange }: Props) {
       return
     }
 
+    if (next === 'copy') {
+      copySelection()
+      return
+    }
+
+    if (next === 'paste') {
+      pasteClipboard()
+      setTool('select')
+      return
+    }
+
     setInsertShape(null)
 
     if (next === 'delete') {
-      if (selectedId) {
+      if (selectedIds.length > 0) {
         commitParts(
-          parts.filter((part) => part.id !== selectedId),
+          partsRef.current.filter((part) => !selectedIds.includes(part.id)),
           'delete',
         )
-        setSelectedId(null)
+        setSelectedIds([])
       }
       setTool('select')
       return
     }
 
     if (next === 'duplicate') {
-      if (selectedPart) {
-        const copy = duplicatePart(selectedPart, parts)
-        commitParts([...parts, copy], 'duplicate')
-        setSelectedId(copy.id)
+      if (selectedIds.length > 0) {
+        const copies = duplicateParts(partsRef.current, selectedIds)
+        commitParts([...partsRef.current, ...copies], 'duplicate')
+        setSelectedIds(copies.map((copy) => copy.id))
       }
       setTool('select')
       return
@@ -194,10 +284,16 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const hint = insertShape
     ? `Tap the ground to place a ${getSpec(insertShape).label.toLowerCase()}`
     : moving && selectedPart
-      ? `Tap the ground to move ${selectedPart.name}`
-      : selectedPart
-        ? `${selectedPart.name} selected`
-        : 'Drag to orbit · Two fingers to pan · Pinch to zoom'
+      ? selectedParts.length > 1
+        ? `Tap the ground to move ${selectedParts.length} parts`
+        : `Tap the ground to move ${selectedPart.name}`
+      : selectedParts.length > 1
+        ? `${selectedParts.length} parts selected · ${tool}`
+        : selectedPart
+          ? `${selectedPart.name} selected`
+          : multi
+            ? 'Multi-select on · taps add to the selection'
+            : 'Drag to orbit · Two fingers to pan · Pinch to zoom'
 
   return (
     <div className="studio">
@@ -206,7 +302,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
         subtitle={TEMPLATE_LABEL[project.template]}
         canUndo={canUndo}
         canRedo={canRedo}
-        onBack={onBack}
+        onBack={leaveRef.current}
         onUndo={undoEdit}
         onRedo={redoEdit}
         onPublish={() => setPublishOpen(true)}
@@ -216,17 +312,39 @@ export function AppShell({ project, onBack, onChange }: Props) {
         <Viewport
           template={project.template}
           parts={parts}
-          selectedId={selectedId}
+          selectedIds={selectedIds}
           placing={insertShape !== null}
           moving={moving}
           tool={tool}
-          onSelect={setSelectedId}
+          multi={multi}
+          apiRef={viewportRef}
+          onSelect={selectPart}
           onGroundPick={groundPick}
           onGizmoStart={beginGizmo}
           onGizmoDrag={dragGizmo}
           onGizmoEnd={endGizmo}
         />
-        <ToolRail tool={tool} onSelect={selectTool} />
+        <ToolRail
+          tool={tool}
+          multi={multi}
+          onSelect={selectTool}
+          onToggleMulti={() => setMulti((on) => !on)}
+        />
+
+        <div className="camerarail">
+          <button
+            aria-label="Focus camera"
+            onClick={() => viewportRef.current?.focus(selectedIds)}
+          >
+            <FocusIcon size={19} />
+          </button>
+          <button aria-label="Top view" onClick={() => viewportRef.current?.setView('top')}>
+            <GridIcon size={19} />
+          </button>
+          <button aria-label="Isometric view" onClick={() => viewportRef.current?.setView('iso')}>
+            <CubeIcon size={19} />
+          </button>
+        </div>
 
         <div className="panelrail">
           <button
@@ -249,34 +367,23 @@ export function AppShell({ project, onBack, onChange }: Props) {
           <PartToolTray
             tool={tool}
             part={selectedPart}
+            count={selectedParts.length}
             onNudge={(axis: Axis, delta: number) =>
-              commitParts(
-                parts.map((part) =>
-                  part.id === selectedPart.id ? nudgePosition(part, axis, delta) : part,
-                ),
-                'nudge',
-              )
+              editSelected('nudge', (part) => nudgePosition(part, axis, delta))
             }
             onRotate={(degrees: number) =>
-              commitParts(
-                parts.map((part) =>
-                  part.id === selectedPart.id ? rotatePart(part, degrees) : part,
-                ),
-                'rotate',
-              )
+              editSelected('rotate', (part) => rotatePart(part, degrees))
             }
             onScale={(axis: Axis, delta: number) =>
-              commitParts(
-                parts.map((part) =>
-                  part.id === selectedPart.id ? nudgeSize(part, axis, delta) : part,
-                ),
-                'scale',
-              )
+              editSelected('scale', (part) => nudgeSize(part, axis, delta))
             }
           />
         )}
 
-        <p className="hint">{hint}</p>
+        <p className="hint">
+          {hint}
+          {clipboardCount > 0 && tool !== 'paste' ? ` · ${clipboardCount} copied` : ''}
+        </p>
 
         {panel && (
           <>
@@ -306,12 +413,14 @@ export function AppShell({ project, onBack, onChange }: Props) {
                   <Explorer
                     template={project.template}
                     parts={parts}
-                    selectedId={selectedId}
-                    onSelect={setSelectedId}
+                    selectedIds={selectedIds}
+                    multi={multi}
+                    onSelect={selectPart}
                   />
                 ) : (
                   <PropertiesPanel
                     part={selectedPart}
+                    count={selectedParts.length}
                     onPosition={(axis, value, session) =>
                       commitParts(
                         parts.map((part) =>
@@ -333,9 +442,18 @@ export function AppShell({ project, onBack, onChange }: Props) {
                     onColor={(color) =>
                       commitParts(
                         parts.map((part) =>
-                          part.id === selectedPart?.id ? { ...part, color } : part,
+                          selectedIds.includes(part.id) ? { ...part, color } : part,
                         ),
                         'color',
+                        true,
+                      )
+                    }
+                    onMaterial={(material: PartMaterial) =>
+                      commitParts(
+                        parts.map((part) =>
+                          selectedIds.includes(part.id) ? setMaterial(part, material) : part,
+                        ),
+                        'material',
                       )
                     }
                   />

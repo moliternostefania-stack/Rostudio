@@ -159,9 +159,53 @@ export const WedgeIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const CornerWedgeIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 19V6l16 13z" />
+    <path d="M4 6l16 13M4 19h16" />
+  </Svg>
+)
+
+export const DuplicateIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="8" y="8" width="12" height="12" rx="2" />
+    <path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" />
+  </Svg>
+)
+
+export const PasteIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M9 4h6v2H9z" />
+    <path d="M8 6H6v14h12V6h-2" />
+    <path d="M9 11h6M9 15h6" />
+  </Svg>
+)
+
+export const MultiIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="4" y="4" width="10" height="10" rx="2" />
+    <rect x="10" y="10" width="10" height="10" rx="2" />
+  </Svg>
+)
+
+export const FocusIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M12 3v3M12 18v3M3 12h3M18 12h3" />
+  </Svg>
+)
+
+export const GridIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="4" y="4" width="16" height="16" rx="2" />
+    <path d="M4 10h16M4 14h16M10 4v16M14 4v16" />
+  </Svg>
+)
+
 export const PART_ICONS: Record<PartShape, ComponentType<IconProps>> = {
   block: CubeIcon,
   sphere: SphereIcon,
   cylinder: CylinderIcon,
   wedge: WedgeIcon,
+  cornerWedge: CornerWedgeIcon,
 }

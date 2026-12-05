@@ -1,12 +1,26 @@
 import { PLATE_SIZE } from '../parts'
-import type { Part, PartShape, Project } from '../types'
+import type { Part, PartMaterial, PartShape, Project } from '../types'
 
 /** Roblox's classic baseplate is 512 × 16 × 512 studs, matching the viewport. */
 const PLATE_HEIGHT = 16
 
 /** `Enum.PartType` for each shape this studio can make. */
-const SHAPE_TOKEN: Record<PartShape, number> = { sphere: 0, block: 1, cylinder: 2, wedge: 3 }
-/** `Enum.Material.SmoothPlastic`, the material every part renders as. */
+const SHAPE_TOKEN: Record<PartShape, number> = {
+  sphere: 0,
+  block: 1,
+  cylinder: 2,
+  wedge: 3,
+  cornerWedge: 4,
+}
+/** `Enum.Material` for every material a part can be made of. */
+const MATERIAL_TOKEN: Record<PartMaterial, number> = {
+  SmoothPlastic: 272,
+  Neon: 288,
+  Glass: 1568,
+  Metal: 1088,
+  Wood: 512,
+}
+/** `Enum.Material.SmoothPlastic`, for the baseplate. */
 const SMOOTH_PLASTIC = 272
 /** `Enum.SurfaceType.Studs`, for the studded baseplate. */
 const STUDS = 3
@@ -57,7 +71,8 @@ function partItem(part: Part, referent: number): string {
       vector3('size', part.size),
       `<Color3uint8 name="Color3uint8">${color3uint8(part.color)}</Color3uint8>`,
       `<token name="shape">${SHAPE_TOKEN[part.shape]}</token>`,
-      `<token name="Material">${SMOOTH_PLASTIC}</token>`,
+      `<token name="Material">${MATERIAL_TOKEN[part.material]}</token>`,
+      `<float name="Transparency">${part.material === 'Glass' ? '0.35' : '0'}</float>`,
       '<bool name="Anchored">true</bool>',
     ],
   )

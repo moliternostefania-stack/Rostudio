@@ -1,8 +1,9 @@
-import type { Part, PartShape, Project, TemplateId, Vec3 } from './types'
+import type { Part, PartMaterial, PartShape, Project, TemplateId, Vec3 } from './types'
 
 const STORAGE_KEY = 'rostudio.projects.v1'
 const TEMPLATE_IDS: TemplateId[] = ['baseplate', 'flat', 'empty']
-const PART_SHAPES: PartShape[] = ['block', 'sphere', 'cylinder', 'wedge']
+const PART_SHAPES: PartShape[] = ['block', 'sphere', 'cylinder', 'wedge', 'cornerWedge']
+const PART_MATERIALS: PartMaterial[] = ['SmoothPlastic', 'Neon', 'Glass', 'Metal', 'Wood']
 
 export function loadProjects(): Project[] {
   try {
@@ -50,7 +51,14 @@ function parseProject(value: unknown): Project | null {
         return part ? [part] : []
       })
     : []
-  return { id: candidate.id, name: candidate.name, template, parts, updatedAt: candidate.updatedAt }
+  return {
+    id: candidate.id,
+    name: candidate.name,
+    template,
+    parts,
+    updatedAt: candidate.updatedAt,
+    thumbnail: typeof candidate.thumbnail === 'string' ? candidate.thumbnail : undefined,
+  }
 }
 
 function parsePart(value: unknown): Part | null {
@@ -63,6 +71,7 @@ function parsePart(value: unknown): Part | null {
   const size = parseVec3(candidate.size)
   if (!position || !size) return null
   const rotation = parseVec3(candidate.rotation) ?? [0, 0, 0]
+  const material = candidate.material as PartMaterial
   return {
     id: candidate.id,
     name: typeof candidate.name === 'string' ? candidate.name : 'Part',
@@ -71,6 +80,7 @@ function parsePart(value: unknown): Part | null {
     size,
     rotation,
     color: typeof candidate.color === 'string' ? candidate.color : '#a3a2a5',
+    material: PART_MATERIALS.includes(material) ? material : 'SmoothPlastic',
   }
 }
 

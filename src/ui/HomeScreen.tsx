@@ -40,7 +40,15 @@ export function HomeScreen({ projects, onNew, onOpen }: Props) {
             {projects.map((project) => (
               <li key={project.id}>
                 <button className="recent-item" onClick={() => onOpen(project)}>
-                  <span className="recent-thumb" aria-hidden="true" />
+                  <span
+                    className={project.thumbnail ? 'recent-thumb has-shot' : 'recent-thumb'}
+                    aria-hidden="true"
+                    style={
+                      project.thumbnail
+                        ? { backgroundImage: `url(${project.thumbnail})` }
+                        : undefined
+                    }
+                  />
                   <span className="newcard-text">
                     <strong>{project.name}</strong>
                     <small>

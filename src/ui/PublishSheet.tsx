@@ -30,17 +30,26 @@ export function PublishSheet({ project, onClose }: Props) {
   }
 
   const partCount = project.parts.length
+  const materials = [...new Set(project.parts.map((part) => part.material))]
 
   return (
     <div className="sheet-wrap" onClick={onClose} role="presentation">
       <section className="sheet" onClick={(event) => event.stopPropagation()}>
         <h2>Take your place to Roblox</h2>
+        {project.thumbnail && (
+          <img className="sheet-thumb" src={project.thumbnail} alt={`${project.name} preview`} />
+        )}
         <p>
           Export a .rbxlx place file and open it in Roblox Studio on a computer (File → Open). Your{' '}
           {TEMPLATE_LABEL[project.template].toLowerCase()} template
           {partCount === 0 ? ' and edits' : ` and ${partCount} ${partCount === 1 ? 'part' : 'parts'}`}{' '}
-          keep their size, colour and rotation.
+          keep their shape, size, colour, rotation and material.
         </p>
+        {materials.length > 0 && (
+          <p className="sheet-note">
+            Materials in the file: {materials.join(', ')}.
+          </p>
+        )}
         <div className="sheet-actions">
           <button className="btn" onClick={onClose}>
             Close

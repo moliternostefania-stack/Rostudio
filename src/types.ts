@@ -1,6 +1,9 @@
 export type TemplateId = 'baseplate' | 'flat' | 'empty'
 
-export type PartShape = 'block' | 'sphere' | 'cylinder' | 'wedge'
+export type PartShape = 'block' | 'sphere' | 'cylinder' | 'wedge' | 'cornerWedge'
+
+/** The Roblox materials a part can be made of. */
+export type PartMaterial = 'SmoothPlastic' | 'Neon' | 'Glass' | 'Metal' | 'Wood'
 
 /** A point or a size in studs: x, y, z. */
 export type Vec3 = [number, number, number]
@@ -17,6 +20,7 @@ export type Part = {
   rotation: Vec3
   /** BrickColor-style hex, e.g. #a3a2a5. */
   color: string
+  material: PartMaterial
 }
 
 export type Project = {
@@ -25,6 +29,17 @@ export type Project = {
   template: TemplateId
   parts: Part[]
   updatedAt: number
+  /** A small JPEG of the place, taken when you leave it. */
+  thumbnail?: string
 }
 
-export type Tool = 'select' | 'move' | 'rotate' | 'scale' | 'part' | 'duplicate' | 'delete'
+export type Tool =
+  | 'select'
+  | 'move'
+  | 'rotate'
+  | 'scale'
+  | 'part'
+  | 'duplicate'
+  | 'copy'
+  | 'paste'
+  | 'delete'
