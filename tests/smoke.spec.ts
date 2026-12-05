@@ -1,9 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
 
+type Vec3Tuple = [number, number, number]
+
 type StoredPart = {
   name: string
-  position: [number, number, number]
-  size: [number, number, number]
+  position: Vec3Tuple
+  size: Vec3Tuple
+  rotation: Vec3Tuple
 }
 
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo' })
@@ -47,6 +50,129 @@ async function selectBlockOne(page: Page) {
   }
   await expect(page.locator('.prop-name')).toHaveText('Block 1')
   await closePanel(page)
+}
+
+// ---------- drag handles ----------
+
+/**
+ * The viewport opens on a fixed camera and the handles are laid out from the
+ * part, so a test can aim at them by projecting world points through it.
+ */
+const CAMERA: Vec3Tuple = [62, 31, 62]
+const FOV = 55
+/** Handle geometry, in the units the gizmo is built from. */
+const GIZMO_UNITS = 11
+const HANDLE_PIXELS = 88
+const ARROW_TIP = 9
+const SCALE_TIP = 7
+const RING_MIN_PIXELS = 74
+const RING_MAX_PIXELS = 180
+
+const sub = (a: Vec3Tuple, b: Vec3Tuple): Vec3Tuple => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const dot = (a: Vec3Tuple, b: Vec3Tuple) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const cross = (a: Vec3Tuple, b: Vec3Tuple): Vec3Tuple => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+]
+const normalize = (a: Vec3Tuple): Vec3Tuple => {
+  const length = Math.hypot(a[0], a[1], a[2])
+  return [a[0] / length, a[1] / length, a[2] / length]
+}
+
+async function canvasBox(page: Page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector('.viewport canvas')
+    if (!canvas) throw new Error('the viewport canvas is missing')
+    const rect = canvas.getBoundingClientRect()
+    return { x: rect.x, y: rect.y, w: rect.width, h: rect.height }
+  })
+}
+
+/** World point to page coordinates, for the camera the viewport opens with. */
+function project(world: Vec3Tuple, box: { x: number; y: number; w: number; h: number }) {
+  const forward = normalize(sub([0, 0, 0], CAMERA))
+  const right = normalize(cross(forward, [0, 1, 0]))
+  const up = cross(right, forward)
+  const rel = sub(world, CAMERA)
+  const depth = dot(rel, forward)
+  const tan = Math.tan((FOV * Math.PI) / 360)
+  const aspect = box.w / box.h
+  return {
+    x: box.x + (dot(rel, right) / (depth * tan * aspect) * 0.5 + 0.5) * box.w,
+    y: box.y + (0.5 - (dot(rel, up) / (depth * tan)) * 0.5) * box.h,
+  }
+}
+
+/** Studs per screen pixel where the part sits, which sets the handle size. */
+function worldPerPixel(centre: Vec3Tuple, box: { h: number }) {
+  const distance = Math.hypot(centre[0] - CAMERA[0], centre[1] - CAMERA[1], centre[2] - CAMERA[2])
+  return (2 * distance * Math.tan((FOV * Math.PI) / 360)) / box.h
+}
+
+/** A point on an arrow: `extra` studs beyond its grab centre. */
+function axisPoint(
+  centre: Vec3Tuple,
+  half: Vec3Tuple,
+  axis: 0 | 1 | 2,
+  kind: 'move' | 'scale',
+  extra: number,
+  box: { x: number; y: number; w: number; h: number },
+) {
+  const scale = (HANDLE_PIXELS * worldPerPixel(centre, box)) / GIZMO_UNITS
+  const along = half[axis] + 1 + (kind === 'move' ? ARROW_TIP : SCALE_TIP) * scale + extra
+  const world: Vec3Tuple = [centre[0], centre[1], centre[2]]
+  world[axis] += along
+  return project(world, box)
+}
+
+/** A point on the rotate ring, `degrees` around the vertical axis. */
+function ringPoint(
+  centre: Vec3Tuple,
+  half: Vec3Tuple,
+  box: { x: number; y: number; w: number; h: number },
+  degrees: number,
+) {
+  const perPixel = worldPerPixel(centre, box)
+  const wanted = (Math.max(half[0], half[2]) + 8) / perPixel
+  const radius = Math.min(Math.max(wanted, RING_MIN_PIXELS), RING_MAX_PIXELS) * perPixel
+  const angle = (degrees * Math.PI) / 180
+  return project(
+    [centre[0] + Math.sin(angle) * radius, centre[1], centre[2] + Math.cos(angle) * radius],
+    box,
+  )
+}
+
+/** Grabs a handle and drags it, the way a thumb would. */
+async function dragHandle(
+  page: Page,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+) {
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 6; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 6, from.y + ((to.y - from.y) * step) / 6)
+  }
+  await page.mouse.up()
+  await page.waitForTimeout(250)
+}
+
+/** One drag is one history step: undo restores, redo reapplies, undo again. */
+async function expectOneStep(page: Page, before: StoredPart, after: StoredPart) {
+  await undo(page).click()
+  let current = (await savedParts(page))[0]
+  expect(current.position).toEqual(before.position)
+  expect(current.size).toEqual(before.size)
+  expect(current.rotation).toEqual(before.rotation)
+
+  await redo(page).click()
+  current = (await savedParts(page))[0]
+  expect(current.position).toEqual(after.position)
+  expect(current.size).toEqual(after.size)
+  expect(current.rotation).toEqual(after.rotation)
+
+  await undo(page).click()
 }
 
 /** A new baseplate place with one block dropped in the middle of the view. */
@@ -124,4 +250,52 @@ test('a reload keeps the place but starts with empty history', async ({ page }) 
   await expect.poll(async () => (await savedParts(page)).length).toBe(1)
   await expect(undo(page)).toBeDisabled()
   await expect(redo(page)).toBeDisabled()
+})
+
+test('dragging the Move, Rotate and Scale handles edits the part and undoes in one step', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  await selectBlockOne(page)
+
+  const before = (await savedParts(page))[0]
+  const centre: Vec3Tuple = [before.position[0], before.position[1], before.position[2]]
+  const half: Vec3Tuple = [before.size[0] / 2, before.size[1] / 2, before.size[2] / 2]
+  const box = await canvasBox(page)
+
+  // Move: pull the green Y arrow up the screen.
+  await page.getByRole('button', { name: 'Move', exact: true }).click()
+  await dragHandle(
+    page,
+    axisPoint(centre, half, 1, 'move', 0, box),
+    axisPoint(centre, half, 1, 'move', 12, box),
+  )
+  const moved = (await savedParts(page))[0]
+  expect(moved.position[1]).toBeGreaterThan(before.position[1])
+  expect((moved.position[1] - before.position[1]) % 4).toBe(0)
+  expect([moved.position[0], moved.position[2]]).toEqual([before.position[0], before.position[2]])
+  expect(moved.size).toEqual(before.size)
+  await expectOneStep(page, before, moved)
+
+  // Scale: the handle sits on the face, so dragging out 6 studs grows it by 12.
+  await page.getByRole('button', { name: 'Scale', exact: true }).click()
+  await dragHandle(
+    page,
+    axisPoint(centre, half, 0, 'scale', 0, box),
+    axisPoint(centre, half, 0, 'scale', 6, box),
+  )
+  const scaled = (await savedParts(page))[0]
+  expect(scaled.size[0]).toBeGreaterThan(before.size[0])
+  expect((scaled.size[0] - before.size[0]) % 4).toBe(0)
+  expect([scaled.size[1], scaled.size[2]]).toEqual([before.size[1], before.size[2]])
+  await expectOneStep(page, before, scaled)
+
+  // Rotate: drag the ring a quarter turn, which snaps to 90°.
+  await page.getByRole('button', { name: 'Rotate', exact: true }).click()
+  await dragHandle(page, ringPoint(centre, half, box, 90), ringPoint(centre, half, box, 180))
+  const turned = (await savedParts(page))[0]
+  expect(Math.abs(turned.rotation[1])).toBe(90)
+  expect([turned.rotation[0], turned.rotation[2]]).toEqual([0, 0])
+  expect(turned.size).toEqual(before.size)
+  await expectOneStep(page, before, turned)
 })
