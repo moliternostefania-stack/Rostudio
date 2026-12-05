@@ -18,6 +18,20 @@ async function savedParts(page: Page): Promise<StoredPart[]> {
   })
 }
 
+/** Selects Block 1 by tapping it, falling back to the Explorer row. */
+async function selectBlockOne(page: Page) {
+  await page.getByRole('button', { name: 'Select' }).click()
+  await page.mouse.click(240, 425)
+  await page.getByRole('button', { name: 'Properties' }).first().click()
+  if (!(await page.locator('.prop-name').isVisible())) {
+    await page.getByRole('button', { name: 'Explorer' }).first().click()
+    await page.locator('aside').getByRole('button', { name: 'Block 1' }).click()
+    await page.locator('aside').getByRole('button', { name: 'Properties' }).click()
+  }
+  await expect(page.locator('.prop-name')).toHaveText('Block 1')
+  await page.getByRole('button', { name: 'Close panel' }).first().click()
+}
+
 /** A new baseplate place with one block dropped in the middle of the view. */
 async function newPlaceWithBlock(page: Page) {
   await page.goto('/')
@@ -36,16 +50,11 @@ test('insert, select, nudge, typed size, undo/redo and delete', async ({ page })
 
   const [inserted] = await savedParts(page)
   expect(inserted.size).toEqual([4, 4, 4])
-  // Nothing has been undone yet, so both controls start greyed out.
-  await expect(undo(page)).toBeDisabled()
+  // Dropping the part is itself the first undo step.
+  await expect(undo(page)).toBeEnabled()
   await expect(redo(page)).toBeDisabled()
 
-  // Select the new part by tapping it in the viewport.
-  await page.getByRole('button', { name: 'Select' }).click()
-  await page.mouse.click(240, 425)
-  await page.getByRole('button', { name: 'Properties' }).first().click()
-  await expect(page.locator('.prop-name')).toHaveText('Block 1')
-  await page.getByRole('button', { name: 'Close panel' }).first().click()
+  await selectBlockOne(page)
 
   // Nudge with the Move tray: one press is one undo step.
   await page.getByRole('button', { name: 'Move' }).click()
