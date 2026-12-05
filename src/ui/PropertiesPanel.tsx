@@ -7,8 +7,9 @@ type Axis = 0 | 1 | 2
 
 type Props = {
   part: Part | null
-  onPosition: (axis: Axis, value: number) => void
-  onSize: (axis: Axis, value: number) => void
+  /** `session` changes each time a field is focused, so a whole entry is one undo step. */
+  onPosition: (axis: Axis, value: number, session: number) => void
+  onSize: (axis: Axis, value: number, session: number) => void
   onColor: (hex: string) => void
 }
 
@@ -27,12 +28,13 @@ type FieldProps = {
   value: number
   min: number
   max: number
-  onCommit: (value: number) => void
+  onCommit: (value: number, session: number) => void
 }
 
 /** A number field that keeps what you type while you type it. */
 function NumberField({ label, value, min, max, onCommit }: FieldProps) {
   const [draft, setDraft] = useState(() => format(value))
+  const [session, setSession] = useState(0)
 
   useEffect(() => {
     setDraft(format(value))
@@ -49,12 +51,13 @@ function NumberField({ label, value, min, max, onCommit }: FieldProps) {
         min={min}
         max={max}
         value={draft}
+        onFocus={() => setSession((count) => count + 1)}
         onChange={(event) => {
           const raw = event.target.value
           setDraft(raw)
           const next = Number(raw)
           if (raw === '' || !Number.isFinite(next)) return
-          onCommit(Math.min(max, Math.max(min, next)))
+          onCommit(Math.min(max, Math.max(min, next)), session)
         }}
         onBlur={() => setDraft(format(value))}
       />
@@ -94,7 +97,7 @@ export function PropertiesPanel({ part, onPosition, onSize, onColor }: Props) {
             value={part.position[axis]}
             min={axis === 1 ? part.size[1] / 2 : -255}
             max={axis === 1 ? 400 : 255}
-            onCommit={(value) => onPosition(axis, value)}
+            onCommit={(value, session) => onPosition(axis, value, session)}
           />
         ))}
       </section>
@@ -108,7 +111,7 @@ export function PropertiesPanel({ part, onPosition, onSize, onColor }: Props) {
             value={part.size[axis]}
             min={1}
             max={512}
-            onCommit={(value) => onSize(axis, value)}
+            onCommit={(value, session) => onSize(axis, value, session)}
           />
         ))}
       </section>

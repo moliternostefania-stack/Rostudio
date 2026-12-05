@@ -28,6 +28,20 @@ export const ChevronLeftIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const UndoIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M9 7.5L4.5 12 9 16.5" />
+    <path d="M4.5 12h9a4.5 4.5 0 0 1 0 9H11" />
+  </Svg>
+)
+
+export const RedoIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M15 7.5L19.5 12 15 16.5" />
+    <path d="M19.5 12h-9a4.5 4.5 0 0 0 0 9H13" />
+  </Svg>
+)
+
 export const ChevronDownIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M6 9l6 6 6-6" />

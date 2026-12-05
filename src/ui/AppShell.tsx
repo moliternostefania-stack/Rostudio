@@ -6,9 +6,11 @@ import {
   nudgePosition,
   nudgeSize,
   rotatePart,
+  sameParts,
   setPosition,
   setSize,
 } from '../parts'
+import { usePartHistory } from '../history'
 import { TEMPLATE_LABEL } from '../templates'
 import type { Part, PartShape, Project, Tool } from '../types'
 import { Viewport } from '../viewport/Viewport'
@@ -42,28 +44,47 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const selectedPart = parts.find((part) => part.id === selectedId) ?? null
   const moving = tool === 'move' && selectedPart !== null
 
-  const commitParts = (next: Part[]) => {
+  const { canUndo, canRedo, record, undo, redo } = usePartHistory()
+
+  /** Shows a list of parts and saves it with the project. */
+  const applyParts = (next: Part[]) => {
     setParts(next)
     onChange({ ...project, parts: next, updatedAt: Date.now() })
+    // A part can disappear under undo, so drop a selection that no longer exists.
+    setSelectedId((id) => (id && next.some((part) => part.id === id) ? id : null))
   }
 
-  const updateSelected = (mutate: (part: Part) => Part) => {
-    if (!selectedId) return
-    commitParts(parts.map((part) => (part.id === selectedId ? mutate(part) : part)))
+  /** Applies an edit and remembers what it replaced, so it can be undone. */
+  const commitParts = (next: Part[], tag = 'edit', coalesce = false) => {
+    if (sameParts(parts, next)) return
+    record(parts, tag, coalesce)
+    applyParts(next)
+  }
+
+  const undoEdit = () => {
+    const previous = undo(parts)
+    if (previous) applyParts(previous)
+  }
+
+  const redoEdit = () => {
+    const next = redo(parts)
+    if (next) applyParts(next)
   }
 
   const groundPick = ({ x, z }: { x: number; z: number }) => {
     if (insertShape) {
       const part = createPart(insertShape, x, z, parts)
-      commitParts([...parts, part])
+      commitParts([...parts, part], 'insert')
       setSelectedId(part.id)
       return
     }
     if (tool === 'move' && selectedPart) {
-      updateSelected((part) => ({
-        ...part,
-        position: [x, part.position[1], z],
-      }))
+      commitParts(
+        parts.map((part) =>
+          part.id === selectedPart.id ? { ...part, position: [x, part.position[1], z] } : part,
+        ),
+        'move',
+      )
     }
   }
 
@@ -78,7 +99,10 @@ export function AppShell({ project, onBack, onChange }: Props) {
 
     if (next === 'delete') {
       if (selectedId) {
-        commitParts(parts.filter((part) => part.id !== selectedId))
+        commitParts(
+          parts.filter((part) => part.id !== selectedId),
+          'delete',
+        )
         setSelectedId(null)
       }
       setTool('select')
@@ -88,7 +112,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     if (next === 'duplicate') {
       if (selectedPart) {
         const copy = duplicatePart(selectedPart, parts)
-        commitParts([...parts, copy])
+        commitParts([...parts, copy], 'duplicate')
         setSelectedId(copy.id)
       }
       setTool('select')
@@ -111,7 +135,11 @@ export function AppShell({ project, onBack, onChange }: Props) {
       <TopBar
         name={project.name}
         subtitle={TEMPLATE_LABEL[project.template]}
+        canUndo={canUndo}
+        canRedo={canRedo}
         onBack={onBack}
+        onUndo={undoEdit}
+        onRedo={redoEdit}
         onPublish={() => setPublishOpen(true)}
       />
 
@@ -149,11 +177,28 @@ export function AppShell({ project, onBack, onChange }: Props) {
             tool={tool}
             part={selectedPart}
             onNudge={(axis: Axis, delta: number) =>
-              updateSelected((part) => nudgePosition(part, axis, delta))
+              commitParts(
+                parts.map((part) =>
+                  part.id === selectedPart.id ? nudgePosition(part, axis, delta) : part,
+                ),
+                'nudge',
+              )
             }
-            onRotate={(degrees: number) => updateSelected((part) => rotatePart(part, degrees))}
+            onRotate={(degrees: number) =>
+              commitParts(
+                parts.map((part) =>
+                  part.id === selectedPart.id ? rotatePart(part, degrees) : part,
+                ),
+                'rotate',
+              )
+            }
             onScale={(axis: Axis, delta: number) =>
-              updateSelected((part) => nudgeSize(part, axis, delta))
+              commitParts(
+                parts.map((part) =>
+                  part.id === selectedPart.id ? nudgeSize(part, axis, delta) : part,
+                ),
+                'scale',
+              )
             }
           />
         )}
@@ -194,11 +239,32 @@ export function AppShell({ project, onBack, onChange }: Props) {
                 ) : (
                   <PropertiesPanel
                     part={selectedPart}
-                    onPosition={(axis, value) =>
-                      updateSelected((part) => setPosition(part, axis, value))
+                    onPosition={(axis, value, session) =>
+                      commitParts(
+                        parts.map((part) =>
+                          part.id === selectedPart?.id ? setPosition(part, axis, value) : part,
+                        ),
+                        `position-${axis}-${session}`,
+                        true,
+                      )
                     }
-                    onSize={(axis, value) => updateSelected((part) => setSize(part, axis, value))}
-                    onColor={(color) => updateSelected((part) => ({ ...part, color }))}
+                    onSize={(axis, value, session) =>
+                      commitParts(
+                        parts.map((part) =>
+                          part.id === selectedPart?.id ? setSize(part, axis, value) : part,
+                        ),
+                        `size-${axis}-${session}`,
+                        true,
+                      )
+                    }
+                    onColor={(color) =>
+                      commitParts(
+                        parts.map((part) =>
+                          part.id === selectedPart?.id ? { ...part, color } : part,
+                        ),
+                        'color',
+                      )
+                    }
                   />
                 )}
               </div>

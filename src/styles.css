@@ -75,6 +75,15 @@ button {
   background: var(--panel-2);
 }
 
+.history-btn:disabled {
+  color: #4b515a;
+  cursor: default;
+}
+
+.history-btn:disabled:active {
+  background: none;
+}
+
 .project {
   flex: 1;
   min-width: 0;

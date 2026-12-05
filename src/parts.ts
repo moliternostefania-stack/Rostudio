@@ -62,6 +62,22 @@ export function snapPlacement(x: number, z: number): { x: number; z: number } {
   }
 }
 
+/** True when two lists hold exactly the same parts, in the same order. */
+export function sameParts(a: Part[], b: Part[]): boolean {
+  if (a.length !== b.length) return false
+  return a.every((part, index) => {
+    const other = b[index]
+    return (
+      part.id === other.id &&
+      part.shape === other.shape &&
+      part.color === other.color &&
+      part.size.every((value, axis) => value === other.size[axis]) &&
+      part.position.every((value, axis) => value === other.position[axis]) &&
+      part.rotation.every((value, axis) => value === other.rotation[axis])
+    )
+  })
+}
+
 export function createPart(shape: PartShape, x: number, z: number, existing: Part[]): Part {
   const spec = getSpec(shape)
   return {
