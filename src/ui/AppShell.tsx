@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { App as DeviceApp } from '@capacitor/app'
 import {
@@ -36,6 +36,9 @@ type Props = {
 
 export function AppShell({ project, onBack, onChange }: Props) {
   const [parts, setParts] = useState<Part[]>(project.parts)
+  // Read synchronously by the history, so back-to-back edits and undos always
+  // start from the state the last one produced.
+  const partsRef = useRef(parts)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>('select')
   const [insertShape, setInsertShape] = useState<PartShape | null>(null)
@@ -76,6 +79,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
 
   /** Shows a list of parts and saves it with the project. */
   const applyParts = (next: Part[]) => {
+    partsRef.current = next
     setParts(next)
     onChange({ ...project, parts: next, updatedAt: Date.now() })
     // A part can disappear under undo, so drop a selection that no longer exists.
@@ -84,18 +88,19 @@ export function AppShell({ project, onBack, onChange }: Props) {
 
   /** Applies an edit and remembers what it replaced, so it can be undone. */
   const commitParts = (next: Part[], tag = 'edit', coalesce = false) => {
-    if (sameParts(parts, next)) return
-    record(parts, tag, coalesce)
+    const previous = partsRef.current
+    if (sameParts(previous, next)) return
+    record(previous, tag, coalesce)
     applyParts(next)
   }
 
   const undoEdit = () => {
-    const previous = undo(parts)
+    const previous = undo(partsRef.current)
     if (previous) applyParts(previous)
   }
 
   const redoEdit = () => {
-    const next = redo(parts)
+    const next = redo(partsRef.current)
     if (next) applyParts(next)
   }
 
