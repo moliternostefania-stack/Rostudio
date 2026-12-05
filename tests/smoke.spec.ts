@@ -6,6 +6,7 @@ import {
   RING_MAX_PIXELS,
   RING_MIN_PIXELS,
 } from '../src/viewport/gizmo'
+import { START_CAMERA, VIEWPORT_FOV } from '../src/viewport/createViewport'
 
 type Vec3Tuple = [number, number, number]
 
@@ -65,8 +66,8 @@ async function selectBlockOne(page: Page) {
  * The viewport opens on a fixed camera and the handles are laid out from the
  * part, so a test can aim at them by projecting world points through it.
  */
-const CAMERA: Vec3Tuple = [62, 31, 62]
-const FOV = 55
+const CAMERA: Vec3Tuple = [START_CAMERA[0], START_CAMERA[1], START_CAMERA[2]]
+const FOV = VIEWPORT_FOV
 
 const sub = (a: Vec3Tuple, b: Vec3Tuple): Vec3Tuple => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const dot = (a: Vec3Tuple, b: Vec3Tuple) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -285,7 +286,7 @@ test('dragging each handle edits the part on that axis and undoes in one step', 
 
   // Scale: the cube sits on the face, so dragging out 6 studs grows it by 12.
   await page.getByRole('button', { name: 'Scale', exact: true }).click()
-  for (const axis of [0, 1] as const) {
+  for (const axis of axes) {
     await dragHandle(
       page,
       axisPoint(centre, half, axis, 'scale', 0, box),

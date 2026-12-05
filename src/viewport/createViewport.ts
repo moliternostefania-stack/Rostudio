@@ -37,6 +37,10 @@ export type ViewportHandle = {
   dispose: () => void
 }
 
+/** The camera every place opens with, and how wide its field of view is. */
+export const START_CAMERA: Vec3 = [62, 31, 62]
+export const VIEWPORT_FOV = 55
+
 /** Roblox's classic baseplate: 512 × 16 × 512 studs. */
 const PLATE_HEIGHT = 16
 /** Side of the open floor used by the empty template, in studs. */
@@ -56,8 +60,8 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   const scene = new THREE.Scene()
   scene.fog = new THREE.Fog(HORIZON, 200, 720)
 
-  const camera = new THREE.PerspectiveCamera(55, 1, 0.5, 6000)
-  camera.position.set(62, 31, 62)
+  const camera = new THREE.PerspectiveCamera(VIEWPORT_FOV, 1, 0.5, 6000)
+  camera.position.set(START_CAMERA[0], START_CAMERA[1], START_CAMERA[2])
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
