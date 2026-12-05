@@ -11,11 +11,13 @@ import {
   sameParts,
   setPosition,
   setSize,
+  STUD_GRID,
 } from '../parts'
 import { usePartHistory } from '../history'
 import { TEMPLATE_LABEL } from '../templates'
 import type { Part, PartShape, Project, Tool } from '../types'
 import { Viewport } from '../viewport/Viewport'
+import type { GizmoChange } from '../viewport/gizmo'
 import { Explorer } from './Explorer'
 import { InsertSheet } from './InsertSheet'
 import { PartToolTray } from './PartToolTray'
@@ -104,6 +106,40 @@ export function AppShell({ project, onBack, onChange }: Props) {
     if (next) applyParts(next)
   }
 
+  // A handle drag is one undo step. The snapshot is taken at the drag's first
+  // real change, and every update is measured from the part as it was when the
+  // drag began, so the whole gesture lands on one history entry.
+  const gizmoStart = useRef<Part | null>(null)
+  const gizmoRecorded = useRef(false)
+
+  const beginGizmo = () => {
+    gizmoStart.current = selectedPart
+    gizmoRecorded.current = false
+  }
+
+  const dragGizmo = (change: GizmoChange) => {
+    const start = gizmoStart.current
+    if (!start) return
+    const edited =
+      change.kind === 'move'
+        ? setPosition(start, change.axis, start.position[change.axis] + change.delta)
+        : change.kind === 'scale'
+          ? setSize(start, change.axis, start.size[change.axis] + change.delta, STUD_GRID)
+          : rotatePart(start, change.delta)
+    const next = partsRef.current.map((part) => (part.id === start.id ? edited : part))
+    if (sameParts(partsRef.current, next)) return
+    if (!gizmoRecorded.current) {
+      record(partsRef.current, 'gizmo')
+      gizmoRecorded.current = true
+    }
+    applyParts(next)
+  }
+
+  const endGizmo = () => {
+    gizmoStart.current = null
+    gizmoRecorded.current = false
+  }
+
   const groundPick = ({ x, z }: { x: number; z: number }) => {
     if (insertShape) {
       const part = createPart(insertShape, x, z, parts)
@@ -183,8 +219,12 @@ export function AppShell({ project, onBack, onChange }: Props) {
           selectedId={selectedId}
           placing={insertShape !== null}
           moving={moving}
+          tool={tool}
           onSelect={setSelectedId}
           onGroundPick={groundPick}
+          onGizmoStart={beginGizmo}
+          onGizmoDrag={dragGizmo}
+          onGizmoEnd={endGizmo}
         />
         <ToolRail tool={tool} onSelect={selectTool} />
 

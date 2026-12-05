@@ -1,13 +1,18 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { PLATE_SIZE, STUD_GRID, snapPlacement } from '../parts'
-import type { Part, TemplateId, Vec3 } from '../types'
+import type { Part, TemplateId, Tool, Vec3 } from '../types'
+import { createGizmo, type GizmoChange, type GizmoHit } from './gizmo'
 
 export type PlacePoint = { x: number; z: number }
 
 export type ViewportCallbacks = {
   onSelect: (id: string | null) => void
   onGroundPick: (point: PlacePoint) => void
+  /** A drag handle was grabbed; the tool captures the part from here. */
+  onGizmoStart: () => void
+  onGizmoDrag: (change: GizmoChange) => void
+  onGizmoEnd: () => void
 }
 
 export type ViewportOptions = {
@@ -18,6 +23,8 @@ export type ViewportOptions = {
   placing: boolean
   /** A part is selected and the Move tool is active, so a tap moves it. */
   moving: boolean
+  /** Which transform tool owns the drag handles. */
+  tool: Tool
   callbacks: ViewportCallbacks
 }
 
@@ -26,6 +33,7 @@ export type ViewportHandle = {
   setSelected: (id: string | null) => void
   setPlacing: (placing: boolean) => void
   setMoving: (moving: boolean) => void
+  setTool: (tool: Tool) => void
   dispose: () => void
 }
 
@@ -115,6 +123,21 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   let selectedId: string | null = options.selectedId
   let placing = options.placing
   let moving = options.moving
+  let tool = options.tool
+
+  // The handles drawn on the selected part for Move, Rotate and Scale.
+  const gizmo = createGizmo(scene)
+  const paintGizmo = () => {
+    const mesh = selectedId ? partMeshes.get(selectedId) : undefined
+    if (!mesh) {
+      gizmo.update(null, tool)
+      return
+    }
+    gizmo.update(
+      { position: [mesh.position.x, mesh.position.y, mesh.position.z], size: mesh.userData.size as Vec3 },
+      tool,
+    )
+  }
 
   const clearOutline = () => {
     if (!outline) return
@@ -180,6 +203,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       partMeshes.delete(id)
     }
     paintOutline()
+    paintGizmo()
   }
 
   syncParts(options.parts)
@@ -215,6 +239,103 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       -((clientY - rect.top) / rect.height) * 2 + 1,
     )
     raycaster.setFromCamera(ndc, camera)
+  }
+
+  // ---------- drag handles ----------
+
+  const AXIS_VECTORS = [
+    new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(0, 0, 1),
+  ]
+
+  /** How far along `axis` through `origin` the pointer ray reaches, in studs. */
+  const axisDistance = (ray: THREE.Ray, origin: THREE.Vector3, axis: THREE.Vector3): number => {
+    const w0 = origin.clone().sub(ray.origin)
+    const b = axis.dot(ray.direction)
+    const denominator = 1 - b * b
+    if (Math.abs(denominator) < 1e-4) return 0
+    return (b * ray.direction.dot(w0) - axis.dot(w0)) / denominator
+  }
+
+  /** Where the pointer sits around the vertical axis through `centre`, in radians. */
+  const pointerAngle = (ray: THREE.Ray, centre: THREE.Vector3): number | null => {
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -centre.y)
+    const point = new THREE.Vector3()
+    if (!ray.intersectPlane(plane, point)) return null
+    return Math.atan2(point.x - centre.x, point.z - centre.z)
+  }
+
+  type Drag = {
+    hit: GizmoHit
+    /** Pointer position along the axis when the drag started, in studs. */
+    axisStart: number
+    /** Pointer angle around the part when the drag started, in radians. */
+    angleStart: number
+    centre: THREE.Vector3
+  }
+  let drag: Drag | null = null
+
+  const onGizmoDown = (event: PointerEvent) => {
+    if (!selectedId || placing) return
+    const mesh = partMeshes.get(selectedId)
+    if (!mesh) return
+    aim(event.clientX, event.clientY)
+    const hit = gizmo.hitTest(raycaster)
+    if (!hit) return
+    // Claim the gesture before OrbitControls can start orbiting.
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    controls.enabled = false
+    dom.setPointerCapture(event.pointerId)
+    const centre = mesh.position.clone()
+    drag = {
+      hit,
+      axisStart: axisDistance(raycaster.ray, centre, AXIS_VECTORS[hit.axis]),
+      angleStart: pointerAngle(raycaster.ray, centre) ?? 0,
+      centre,
+    }
+    callbacks.onGizmoStart()
+  }
+
+  const onGizmoMove = (event: PointerEvent) => {
+    if (!drag) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    aim(event.clientX, event.clientY)
+
+    if (drag.hit.kind === 'rotate') {
+      const angle = pointerAngle(raycaster.ray, drag.centre)
+      if (angle === null) return
+      const turn = THREE.MathUtils.radToDeg(angle - drag.angleStart)
+      const shortest = ((turn + 540) % 360) - 180
+      callbacks.onGizmoDrag({ ...drag.hit, delta: Math.round(shortest / 90) * 90 })
+      return
+    }
+
+    const travelled =
+      axisDistance(raycaster.ray, drag.centre, AXIS_VECTORS[drag.hit.axis]) - drag.axisStart
+    // A handle sits on the face, so growing that face by d grows size by 2d.
+    const studs = drag.hit.kind === 'scale' ? travelled * 2 : travelled
+    callbacks.onGizmoDrag({ ...drag.hit, delta: Math.round(studs / STUD_GRID) * STUD_GRID })
+  }
+
+  const onGizmoUp = (event: PointerEvent) => {
+    if (!drag) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    if (dom.hasPointerCapture(event.pointerId)) dom.releasePointerCapture(event.pointerId)
+    drag = null
+    controls.enabled = true
+    callbacks.onGizmoEnd()
+  }
+
+  const onGizmoCancel = (event: PointerEvent) => {
+    if (!drag) return
+    if (dom.hasPointerCapture(event.pointerId)) dom.releasePointerCapture(event.pointerId)
+    drag = null
+    controls.enabled = true
+    callbacks.onGizmoEnd()
   }
 
   const onPointerDown = (event: PointerEvent) => {
@@ -267,6 +388,11 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   }
 
   const dom = renderer.domElement
+  // Capture phase, so a handle grab happens before the camera controls see it.
+  dom.addEventListener('pointerdown', onGizmoDown, true)
+  dom.addEventListener('pointermove', onGizmoMove, true)
+  dom.addEventListener('pointerup', onGizmoUp, true)
+  dom.addEventListener('pointercancel', onGizmoCancel, true)
   dom.addEventListener('pointerdown', onPointerDown)
   dom.addEventListener('pointerup', onPointerUp)
   dom.addEventListener('pointercancel', onPointerCancel)
@@ -300,6 +426,11 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     setSelected(id) {
       selectedId = id
       paintOutline()
+      paintGizmo()
+    },
+    setTool(next) {
+      tool = next
+      paintGizmo()
     },
     setPlacing(next) {
       placing = next
@@ -312,11 +443,16 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     dispose() {
       renderer.setAnimationLoop(null)
       observer.disconnect()
+      dom.removeEventListener('pointerdown', onGizmoDown, true)
+      dom.removeEventListener('pointermove', onGizmoMove, true)
+      dom.removeEventListener('pointerup', onGizmoUp, true)
+      dom.removeEventListener('pointercancel', onGizmoCancel, true)
       dom.removeEventListener('pointerdown', onPointerDown)
       dom.removeEventListener('pointerup', onPointerUp)
       dom.removeEventListener('pointercancel', onPointerCancel)
       controls.dispose()
       clearOutline()
+      gizmo.dispose()
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh
         if (!mesh.isMesh) return

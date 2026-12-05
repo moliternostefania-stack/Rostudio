@@ -98,7 +98,12 @@ To cut a release: `git tag v1.0 && git push origin v1.0`.
 
 ```bash
 npm run dev            # Vite dev server on :3000
+npm run test           # Playwright smoke test: insert, select, nudge, typed size, undo/redo, delete
 ```
+
+The smoke test drives a real browser, so install it once with
+`npx playwright install --with-deps chromium` (the `--with-deps` part needs
+root).
 
 ## Layout
 
