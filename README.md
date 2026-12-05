@@ -103,11 +103,9 @@ npm run test           # Playwright smoke test: insert, select, nudge, typed siz
 
 The smoke test drives a real browser, so install it once with
 `npx playwright install --with-deps chromium` (the `--with-deps` part needs
-root). Where that is not possible, point the suite at any Chromium you already
-have with `PLAYWRIGHT_CHROMIUM_PATH=/path/to/chromium npm test`.
-
-The same suite runs in GitHub Actions on every push to `main` and on pull
-requests, in `.github/workflows/smoke.yml`.
+root). The same suite runs in GitHub Actions on every push to `main` and on
+pull requests, in `.github/workflows/smoke.yml`, which installs the browser
+with its system dependencies itself.
 
 ## Layout
 
