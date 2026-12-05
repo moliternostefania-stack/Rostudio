@@ -101,6 +101,14 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   sky.renderOrder = -1
   scene.add(sky)
 
+  // Metal and Glass reflect this same sky, so a mirrored surface has something
+  // to mirror instead of rendering black.
+  const pmrem = new THREE.PMREMGenerator(renderer)
+  const environment = pmrem.fromEquirectangular(skyTexture).texture
+  pmrem.dispose()
+  scene.environment = environment
+  scene.environmentIntensity = 0.55
+
   // ---------- light ----------
 
   scene.add(new THREE.HemisphereLight(0xeaf5ff, 0x71767e, 1.15))
@@ -255,12 +263,10 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
           THREE.MathUtils.degToRad(part.rotation[1]),
           THREE.MathUtils.degToRad(part.rotation[2]),
         )
-        if (existing.userData.material !== part.material) {
-          applyMaterial(existing.material as THREE.MeshStandardMaterial, part)
-          existing.userData.material = part.material
-        } else {
-          ;(existing.material as THREE.MeshStandardMaterial).color.set(part.color)
-        }
+        // Colour and material both feed the surface, and a Neon part glows in
+        // whatever colour it is now, so reapply the whole look each sync.
+        applyMaterial(existing.material as THREE.MeshStandardMaterial, part)
+        existing.userData.material = part.material
         continue
       }
       const mesh = createPartMesh(part)
@@ -508,18 +514,38 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       multi = next
     },
     focus(ids) {
-      const chosen = ids
+      // With nothing selected, frame the whole build instead of a point in
+      // space; with no parts at all there is nothing to frame, so stay put.
+      const wanted = ids.length > 0 ? ids : [...partMeshes.keys()]
+      const chosen = wanted
         .map((id) => partMeshes.get(id))
         .filter((mesh): mesh is THREE.Mesh => mesh !== undefined)
+      if (chosen.length === 0) return
+
       const box = new THREE.Box3()
-      for (const mesh of chosen) box.expandByObject(mesh)
-      if (chosen.length === 0) box.setFromCenterAndSize(controls.target, new THREE.Vector3(8, 8, 8))
+      for (const mesh of chosen) {
+        const size = mesh.userData.size as Vec3
+        const half = new THREE.Vector3(size[0] / 2, size[1] / 2, size[2] / 2)
+        box.expandByPoint(mesh.position.clone().sub(half))
+        box.expandByPoint(mesh.position.clone().add(half))
+      }
       const centre = box.getCenter(new THREE.Vector3())
-      const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 3)
+      const radius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 1.5)
+
+      // Back off until the box fits the narrower of the two fields of view, so
+      // a tall group is not cropped on a phone-screen viewport.
+      const vertical = THREE.MathUtils.degToRad(camera.fov)
+      const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * camera.aspect)
+      const distance = (radius / Math.sin(Math.min(vertical, horizontal) / 2)) * 1.1
+
       const direction = camera.position.clone().sub(controls.target).normalize()
-      const distance = THREE.MathUtils.clamp(radius * 3.2, controls.minDistance, controls.maxDistance)
       controls.target.copy(centre)
-      camera.position.copy(centre).addScaledVector(direction, distance)
+      camera.position
+        .copy(centre)
+        .addScaledVector(
+          direction,
+          THREE.MathUtils.clamp(distance, controls.minDistance, controls.maxDistance),
+        )
       controls.update()
     },
     setView(view) {
@@ -564,6 +590,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       dom.removeEventListener('pointerup', onPointerUp)
       dom.removeEventListener('pointercancel', onPointerCancel)
       controls.dispose()
+      environment.dispose()
       clearOutlines()
       gizmo.dispose()
       scene.traverse((object) => {

@@ -43,7 +43,7 @@ export type MaterialSpec = {
 
 export const MATERIALS: MaterialSpec[] = [
   { id: 'SmoothPlastic', label: 'Plastic', roughness: 0.52, metalness: 0.04, opacity: 1, glow: 0 },
-  { id: 'Neon', label: 'Neon', roughness: 0.45, metalness: 0, opacity: 1, glow: 0.85 },
+  { id: 'Neon', label: 'Neon', roughness: 0.45, metalness: 0, opacity: 1, glow: 1.2 },
   { id: 'Glass', label: 'Glass', roughness: 0.06, metalness: 0, opacity: 0.34, glow: 0 },
   { id: 'Metal', label: 'Metal', roughness: 0.26, metalness: 1, opacity: 1, glow: 0 },
   { id: 'Wood', label: 'Wood', roughness: 0.94, metalness: 0, opacity: 1, glow: 0 },

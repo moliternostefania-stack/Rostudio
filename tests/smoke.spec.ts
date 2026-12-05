@@ -7,6 +7,8 @@ import {
   RING_MIN_PIXELS,
 } from '../src/viewport/gizmo'
 import { START_CAMERA, VIEWPORT_FOV } from '../src/viewport/createViewport'
+import { placeToRbxlx } from '../src/export/rbxlx'
+import type { Project } from '../src/types'
 
 type Vec3Tuple = [number, number, number]
 
@@ -482,4 +484,275 @@ test('a multi-selection edits together, copy and paste is one step, and the came
   await page.waitForTimeout(900)
   await captureFrame(page, 'iso-view')
   expect(await frameDiff(page, 'top-view', 'iso-view', box)).toBeGreaterThan(2000)
+})
+
+// ---------- focus, thumbnails and export tokens ----------
+
+/**
+ * Counts strongly red pixels in a region of a captured frame, and where their
+ * centre of mass sits across the canvas, as fractions from 0 to 1.
+ */
+async function redPixels(
+  page: Page,
+  frame: string,
+  box: { x: number; y: number; w: number; h: number },
+  region: { x0: number; y0: number; x1: number; y1: number } = { x0: 0, y0: 0, x1: 1, y1: 1 },
+) {
+  return page.evaluate(
+    ({ frame, box, region }) => {
+      const frames = (window as unknown as { __frames: Record<string, ImageData> }).__frames
+      const image = frames[frame]
+      const ratio = image.width / window.innerWidth
+      const x0 = Math.round((box.x + box.w * region.x0) * ratio)
+      const x1 = Math.round((box.x + box.w * region.x1) * ratio)
+      const y0 = Math.round((box.y + box.h * region.y0) * ratio)
+      const y1 = Math.round((box.y + box.h * region.y1) * ratio)
+      let count = 0
+      let sumX = 0
+      let sumY = 0
+      for (let y = y0; y < y1; y += 1) {
+        for (let x = x0; x < x1; x += 1) {
+          const i = (y * image.width + x) * 4
+          const r = image.data[i]
+          const g = image.data[i + 1]
+          const b = image.data[i + 2]
+          if (r > 90 && r > g * 1.9 && r > b * 1.9) {
+            count += 1
+            sumX += x
+            sumY += y
+          }
+        }
+      }
+      return {
+        count,
+        cx: count === 0 ? NaN : (sumX / count - x0) / (x1 - x0),
+        cy: count === 0 ? NaN : (sumY / count - y0) / (y1 - y0),
+      }
+    },
+    { frame, box, region },
+  )
+}
+
+test('Focus frames one part, then the group, and an empty place stays put', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+
+  // Colour it red and shove it far away, so it is small and easy to spot.
+  await openPanel(page, 'Properties')
+  await page.getByRole('button', { name: 'Bright red' }).click()
+  await page.locator('.prop-input').nth(0).fill('200')
+  await expect.poll(async () => (await savedParts(page))[0].position[0]).toBe(200)
+  await closePanel(page)
+
+  const box = await canvasBox(page)
+  await captureFrame(page, 'far-away')
+  const far = await redPixels(page, 'far-away', box)
+  expect(far.count).toBeLessThan(1500)
+
+  // Focus brings it into shot, filling a good part of the view.
+  await page.getByRole('button', { name: 'Focus camera' }).click()
+  await page.waitForTimeout(900)
+  await captureFrame(page, 'focused')
+  const focused = await redPixels(page, 'focused', box)
+  expect(focused.count).toBeGreaterThan(far.count + 4000)
+  // Framed means the part sits in the middle of the view, not near an edge.
+  expect(Math.abs(focused.cx - 0.5)).toBeLessThan(0.2)
+  expect(Math.abs(focused.cy - 0.5)).toBeLessThan(0.2)
+
+  // Two big parts 24 studs apart: focusing the pair has to fit both of them,
+  // which a single-part framing cannot do.
+  const size = async (height: number) => {
+    for (const [index, value] of [12, height, 12].entries()) {
+      await page.locator('.prop-input').nth(3 + index).fill(String(value))
+      await page.waitForTimeout(120)
+    }
+  }
+  await openPanel(page, 'Properties')
+  await size(12)
+  await page.locator('.prop-input').nth(0).fill('-12')
+  await page.locator('.prop-input').nth(2).fill('0')
+  await closePanel(page)
+
+  // A second block of the same size and colour, mirrored across the origin.
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+  await page.mouse.click(240, 470)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+  await openPanel(page, 'Properties')
+  await page.getByRole('button', { name: 'Bright red' }).click()
+  await size(12)
+  await page.locator('.prop-input').nth(0).fill('12')
+  await page.locator('.prop-input').nth(2).fill('0')
+  await closePanel(page)
+
+  // Both parts: the freshly inserted one is selected, so its partner's row
+  // is the only tap needed in multi mode.
+  await page.getByRole('button', { name: 'Multi' }).click()
+  await openPanel(page, 'Explorer')
+  await drawer(page).getByRole('button', { name: 'Block 1' }).click()
+  await closePanel(page)
+  expect(await savedParts(page)).toHaveLength(2)
+  await page.getByRole('button', { name: 'Focus camera' }).click()
+  await page.waitForTimeout(900)
+  await captureFrame(page, 'group')
+  const left = await redPixels(page, 'group', box, { x0: 0, y0: 0, x1: 0.5, y1: 1 })
+  const right = await redPixels(page, 'group', box, { x0: 0.5, y0: 0, x1: 1, y1: 1 })
+  expect(left.count).toBeGreaterThan(200)
+  expect(right.count).toBeGreaterThan(200)
+
+  // With nothing selected the whole build is framed, from wherever the camera
+  // is: zoom right out first, so re-framing has real work to do.
+  await page.getByRole('button', { name: 'Top view' }).click()
+  await page.waitForTimeout(600)
+  await page.mouse.move(195, 500)
+  await page.mouse.wheel(0, 1600)
+  await page.waitForTimeout(900)
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+  await page.mouse.click(200, 240)
+  // Multi mode is still on, so its own hint would hide an empty selection;
+  // turning it off leaves the "nothing selected" hint, which proves the tap
+  // cleared the selection.
+  await page.getByRole('button', { name: 'Multi' }).click()
+  await expect(page.locator('.hint')).toContainText('Drag to orbit')
+  await captureFrame(page, 'zoomed-out')
+  await page.getByRole('button', { name: 'Focus camera' }).click()
+  await page.waitForTimeout(900)
+  await captureFrame(page, 'framed-all')
+  expect(await frameDiff(page, 'zoomed-out', 'framed-all', box)).toBeGreaterThan(2000)
+  expect((await redPixels(page, 'framed-all', box)).count).toBeGreaterThan(300)
+})
+
+test('Focus leaves an empty place alone', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Empty/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+
+  const box = await canvasBox(page)
+  await captureFrame(page, 'empty-before')
+  await page.getByRole('button', { name: 'Focus camera' }).click()
+  await page.waitForTimeout(800)
+  await captureFrame(page, 'empty-after')
+  // Nothing to frame: the camera must not jump somewhere arbitrary.
+  expect(await frameDiff(page, 'empty-before', 'empty-after', box)).toBeLessThan(400)
+})
+
+test('leaving a place stores a thumbnail the list and the publish sheet show', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+  await openPanel(page, 'Properties')
+  await page.getByRole('button', { name: 'Bright red' }).click()
+  await closePanel(page)
+
+  await page.getByRole('button', { name: 'Back to places' }).click()
+  await expect(page.getByRole('button', { name: /New place/ })).toBeVisible()
+
+  const thumbnail = await page.evaluate(() => {
+    const raw = localStorage.getItem('rostudio.projects.v1')
+    const projects = raw ? (JSON.parse(raw) as { thumbnail?: string }[]) : []
+    return projects[0]?.thumbnail ?? ''
+  })
+  expect(thumbnail.startsWith('data:image/jpeg;base64,')).toBe(true)
+  expect(thumbnail.length).toBeGreaterThan(4000)
+
+  // It has to be a picture of the place, not a flat or empty frame.
+  const colours = await page.evaluate(async (src) => {
+    const image = new Image()
+    image.src = src
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width
+    canvas.height = image.height
+    const context = canvas.getContext('2d')
+    if (!context) return 0
+    context.drawImage(image, 0, 0)
+    const data = context.getImageData(0, 0, canvas.width, canvas.height).data
+    const seen = new Set<number>()
+    for (let i = 0; i < data.length; i += 4 * 5) {
+      seen.add((data[i] << 16) | (data[i + 1] << 8) | data[i + 2])
+    }
+    return seen.size
+  }, thumbnail)
+  expect(colours).toBeGreaterThan(50)
+
+  // The places list draws it, and the publish sheet previews it.
+  const listStyle = await page
+    .locator('.recent-thumb')
+    .first()
+    .evaluate((element) => getComputedStyle(element).backgroundImage)
+  expect(listStyle).toContain('data:image/jpeg')
+
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  await page.getByRole('button', { name: 'Publish' }).click()
+  const preview = page.locator('img.sheet-thumb')
+  await expect(preview).toBeVisible()
+  expect(await preview.getAttribute('src')).toBe(thumbnail)
+  expect(await preview.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(100)
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+
+  // A later visit replaces the shot instead of keeping the old one.
+  await page.getByRole('button', { name: 'Top view' }).click()
+  await page.waitForTimeout(900)
+  await page.getByRole('button', { name: 'Back to places' }).click()
+  await expect(page.getByRole('button', { name: /New place/ })).toBeVisible()
+  const second = await page.evaluate(() => {
+    const raw = localStorage.getItem('rostudio.projects.v1')
+    const projects = raw ? (JSON.parse(raw) as { thumbnail?: string }[]) : []
+    return projects[0]?.thumbnail ?? ''
+  })
+  expect(second.startsWith('data:image/jpeg;base64,')).toBe(true)
+  expect(second).not.toBe(thumbnail)
+})
+
+test('the .rbxlx export carries every shape and material', () => {
+  const project: Project = {
+    id: 'export-test',
+    name: 'Export test',
+    template: 'baseplate',
+    updatedAt: 0,
+    parts: [
+      {
+        id: 'pane',
+        name: 'Pane',
+        shape: 'block',
+        position: [0, 10, 0],
+        size: [10, 20, 4],
+        rotation: [0, 0, 0],
+        color: '#0d69ac',
+        material: 'Glass',
+      },
+      {
+        id: 'ball',
+        name: 'Ball',
+        shape: 'sphere',
+        position: [0, 6, 0],
+        size: [12, 12, 12],
+        rotation: [0, 0, 0],
+        color: '#f2f3f3',
+        material: 'Metal',
+      },
+      {
+        id: 'glow',
+        name: 'Glow',
+        shape: 'cornerWedge',
+        position: [0, 2, 0],
+        size: [4, 4, 4],
+        rotation: [0, 90, 0],
+        color: '#e68aa4',
+        material: 'Neon',
+      },
+    ],
+  }
+
+  const xml = placeToRbxlx(project)
+  // The baseplate is a Part as well, so the file holds four Part items.
+  expect(xml.match(/<Item class="Part"/g)).toHaveLength(4)
+  expect(xml).toContain('<string name="Name">Pane</string>')
+  expect(xml).toContain('<string name="Name">Ball</string>')
+  expect(xml).toContain('<string name="Name">Glow</string>')
+  expect(xml).toContain('<token name="Material">1568</token>') // Glass
+  expect(xml).toContain('<token name="Material">1088</token>') // Metal
+  expect(xml).toContain('<token name="Material">288</token>') // Neon
+  expect(xml).toContain('<token name="shape">4</token>') // CornerWedge
+  expect(xml).toContain('<float name="Transparency">0.35</float>') // Glass is see-through
 })
