@@ -18,7 +18,8 @@ import { usePartHistory } from '../history'
 import { TEMPLATE_LABEL } from '../templates'
 import type { Part, PartMaterial, PartShape, Project, Tool, Vec3 } from '../types'
 import { Viewport } from '../viewport/Viewport'
-import type { ViewportHandle } from '../viewport/createViewport'
+import type { FillRun, PlaceHit, ViewportHandle } from '../viewport/createViewport'
+import { plateSurface, restingPosition, runCells, topSurface, type Surface } from '../placement'
 import type { GizmoChange } from '../viewport/gizmo'
 import { Explorer } from './Explorer'
 import { InsertSheet } from './InsertSheet'
@@ -196,13 +197,47 @@ export function AppShell({ project, onBack, onChange }: Props) {
     gizmoRecorded.current = false
   }
 
-  const groundPick = ({ x, z }: { x: number; z: number }) => {
-    if (insertShape) {
-      const part = createPart(insertShape, x, z, parts)
-      commitParts([...parts, part], 'insert')
-      setSelectedIds([part.id])
-      return
+  /** Lays the parts a tap or drag asks for on the face it started on. */
+  const layParts = (
+    surface: Surface,
+    first: { x: number; z: number },
+    pointer: { x: number; z: number },
+  ) => {
+    const shape = insertShape
+    if (!shape) return
+    const spec = getSpec(shape)
+    const cells = runCells({ first, pointer, size: spec.size, footprint: surface.footprint })
+    if (cells.length === 0) return
+    const existing = partsRef.current
+    const created: Part[] = []
+    for (const cell of cells) {
+      const part = createPart(shape, cell.x, cell.z, [...existing, ...created])
+      created.push({ ...part, position: restingPosition(cell, surface, spec.size) })
     }
+    commitParts([...existing, ...created], cells.length > 1 ? 'fill' : 'insert')
+    setSelectedIds(created.map((part) => part.id))
+  }
+
+  /** The face under the pointer: the top of a part, or the plate. */
+  const surfaceUnder = (hit: PlaceHit): Surface => {
+    if (hit.kind === 'surface') {
+      const support = partsRef.current.find((part) => part.id === hit.supportId)
+      if (support) return topSurface(support)
+    }
+    return plateSurface()
+  }
+
+  const placeAt = (hit: PlaceHit) => {
+    if (!insertShape || hit.kind === 'none') return
+    layParts(surfaceUnder(hit), { x: hit.x, z: hit.z }, { x: hit.x, z: hit.z })
+  }
+
+  const fillAcross = (fill: FillRun) => {
+    if (!insertShape || fill.start.kind === 'none') return
+    layParts(surfaceUnder(fill.start), { x: fill.start.x, z: fill.start.z }, fill.pointer)
+  }
+
+  const groundPick = ({ x, z }: { x: number; z: number }) => {
     if (tool === 'move' && selectedPart) {
       // The group keeps its shape: everything shifts by the tapped part's move.
       const dx = x - selectedPart.position[0]
@@ -282,7 +317,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
   }
 
   const hint = insertShape
-    ? `Tap the ground to place a ${getSpec(insertShape).label.toLowerCase()}`
+    ? `Tap a surface to place a ${getSpec(insertShape).label.toLowerCase()} · Drag to lay a run`
     : moving && selectedPart
       ? selectedParts.length > 1
         ? `Tap the ground to move ${selectedParts.length} parts`
@@ -320,6 +355,8 @@ export function AppShell({ project, onBack, onChange }: Props) {
           apiRef={viewportRef}
           onSelect={selectPart}
           onGroundPick={groundPick}
+          onPlace={placeAt}
+          onFill={fillAcross}
           onGizmoStart={beginGizmo}
           onGizmoDrag={dragGizmo}
           onGizmoEnd={endGizmo}

@@ -839,3 +839,100 @@ test('Focus frames a turned part by the box it really covers', async ({ page }) 
   // cube a sixth of the screen off centre.
   expect(Math.abs(marker.cx - 0.5)).toBeLessThan(0.06)
 })
+
+// ---------- building on surfaces ----------
+
+test('A tap on a turned support stacks flush on its top face', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await selectBlockOne(page)
+
+  // Block 1 becomes a 20-stud plank, turned so it lies along X: it then covers
+  // x +-10 and z +-2 with its top at y = 4. Unturned it would cover z +-10.
+  await openPanel(page, 'Properties')
+  await page.locator('.prop-input').nth(3).fill('4')
+  await page.locator('.prop-input').nth(4).fill('4')
+  await page.locator('.prop-input').nth(5).fill('20')
+  await page.locator('.prop-input').nth(0).fill('0')
+  await page.locator('.prop-input').nth(2).fill('0')
+  await closePanel(page)
+  await page.getByRole('button', { name: 'Rotate', exact: true }).click()
+  await page.getByRole('button', { name: 'Rotate 90 degrees right' }).click()
+  await expect.poll(async () => (await savedParts(page))[0].rotation[1]).toBe(90)
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+
+  const box = await canvasBox(page)
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  // Tap the turned plank's top face well off centre, where only the turned
+  // footprint reaches.
+  const tap = project([-6, 4, 0], box)
+  await page.mouse.click(tap.x, tap.y)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+  const [, placed] = await savedParts(page)
+  // Flush: the bottom sits on the face at y = 4 rather than sinking to the
+  // plate, and it lands 6 studs out on the turned plank instead of being
+  // pulled to the centre the unturned size would allow.
+  expect(placed.position[1]).toBe(6)
+  expect(Math.abs(placed.position[0] + 6)).toBeLessThan(0.01)
+  expect(Math.abs(placed.position[2])).toBeLessThan(0.01)
+  expect(Math.abs(placed.position[0]) + placed.size[0] / 2).toBeLessThanOrEqual(10)
+  expect(Math.abs(placed.position[2]) + placed.size[2] / 2).toBeLessThanOrEqual(2)
+
+  // Drag along the same face, past where it ends: the run lays flush
+  // neighbours and stops at the edge (x 10) instead of hanging off it.
+  const from = project([-2, 4, 0], box)
+  const to = project([24, 4, 0], box)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+  await page.mouse.up()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(5)
+  const run = (await savedParts(page)).slice(2)
+  expect(run.map((part) => part.position[0]).sort((a, b) => a - b)).toEqual([-2, 2, 6])
+  for (const part of run) {
+    expect(part.position[1]).toBe(6)
+    expect(part.size).toEqual([4, 4, 4])
+    expect(Math.abs(part.position[0]) + part.size[0] / 2).toBeLessThanOrEqual(10)
+  }
+  for (let index = 1; index < run.length; index += 1) {
+    const gap = Math.abs(run[index].position[0] - run[index - 1].position[0]) - 4
+    expect(Math.abs(gap)).toBeLessThan(1e-6)
+  }
+})
+
+test('A drag across the plate lays a gap-free run of parts', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Baseplate/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  const box = await canvasBox(page)
+  const from = project([-6, 0, 0], box)
+  const to = project([18, 0, 0], box)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+  await page.mouse.up()
+
+  // One drag is one run of parts, every 4 studs along X.
+  await expect.poll(async () => (await savedParts(page)).length).toBe(7)
+  const parts = await savedParts(page)
+  const xs = parts.map((part) => part.position[0]).sort((a, b) => a - b)
+  expect(xs).toEqual([-6, -2, 2, 6, 10, 14, 18])
+  for (const part of parts) {
+    expect(part.position[1]).toBe(2)
+    expect(part.size).toEqual([4, 4, 4])
+    // One row: every part shares the first one's lane.
+    expect(part.position[2]).toBe(parts[0].position[2])
+  }
+  for (let index = 1; index < xs.length; index += 1) {
+    expect(Math.abs(xs[index] - xs[index - 1] - 4)).toBeLessThan(1e-6)
+  }
+})

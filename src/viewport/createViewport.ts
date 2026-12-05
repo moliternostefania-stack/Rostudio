@@ -1,15 +1,28 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { PLATE_SIZE, STUD_GRID, getMaterial, snapPlacement } from '../parts'
+import { PLATE_SIZE, STUD_GRID, getMaterial, partShadow, snapPlacement } from '../parts'
 import type { Part, TemplateId, Tool, Vec3 } from '../types'
 import { createGizmo, type GizmoChange, type GizmoHit } from './gizmo'
 
 export type PlacePoint = { x: number; z: number }
 
+/** What a tap found under the pointer while a shape is in hand. */
+export type PlaceHit =
+  | { kind: 'surface'; x: number; z: number; y: number; supportId: string }
+  | { kind: 'ground'; x: number; z: number }
+  | { kind: 'none' }
+
+/** A drag that lays a run of parts across the face it started on. */
+export type FillRun = { start: PlaceHit; pointer: { x: number; z: number } }
+
 export type ViewportCallbacks = {
   /** `additive` is set when the tap should add to the selection. */
   onSelect: (id: string | null, additive: boolean) => void
   onGroundPick: (point: PlacePoint) => void
+  /** A tap with a shape in hand: place one part here. */
+  onPlace: (hit: PlaceHit) => void
+  /** A drag with a shape in hand: lay parts from here to there. */
+  onFill: (fill: FillRun) => void
   /** A drag handle was grabbed; the tool captures the part from here. */
   onGizmoStart: () => void
   onGizmoDrag: (change: GizmoChange) => void
@@ -295,6 +308,9 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   controls.target.set(0, 0, 0)
   controls.enableDamping = true
   controls.dampingFactor = 0.09
+  // One finger has to lay parts while a shape is in hand, so orbiting waits
+  // until the tool is down; two fingers still pinch and pan.
+  controls.enableRotate = !options.placing
   controls.minDistance = 6
   controls.maxDistance = options.template === 'empty' ? 700 : PLATE_SIZE * 1.2
   controls.minPolarAngle = 0.1
@@ -438,12 +454,15 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     multiTouch = false
     // Pinching or dragging is a camera move, never a tap.
     if (wasMulti) return
+    // Inserting places from its own handlers, which know which face was
+    // touched and can lay a run of parts.
+    if (placing) return
     const moved = Math.hypot(event.clientX - startX, event.clientY - startY)
     if (moved > TAP_SLOP || performance.now() - startTime > TAP_TIME) return
 
     aim(event.clientX, event.clientY)
 
-    if (placing || moving) {
+    if (moving) {
       const point = new THREE.Vector3()
       const hit = plate ? raycaster.intersectObject(plate, false)[0] : undefined
       let resolved = false
@@ -468,12 +487,120 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     if (activePointers.size === 0) multiTouch = false
   }
 
+  // ---------- placing on a surface ----------
+
+  /** What the pointer is over: the top face of a part, the ground, or nothing. */
+  const pickSurface = (clientX: number, clientY: number): PlaceHit => {
+    aim(clientX, clientY)
+    const hit = raycaster.intersectObjects([...partMeshes.values()], false)[0]
+    if (hit) {
+      const id: unknown = hit.object.userData.partId
+      const normal = hit.face?.normal.clone().transformDirection(hit.object.matrixWorld)
+      // Only a top face takes a new part; a side face has nothing to stand on.
+      if (typeof id === 'string' && normal && normal.y > 0.7) {
+        const part = partsById.get(id)
+        if (part) {
+          return {
+            kind: 'surface',
+            x: hit.point.x,
+            z: hit.point.z,
+            y: part.position[1] + partShadow(part.size, part.rotation)[1],
+            supportId: id,
+          }
+        }
+      }
+      return { kind: 'none' }
+    }
+    const plateHit = plate ? raycaster.intersectObject(plate, false)[0] : undefined
+    if (plateHit) return { kind: 'ground', x: plateHit.point.x, z: plateHit.point.z }
+    const point = new THREE.Vector3()
+    if (raycaster.ray.intersectPlane(groundPlane, point)) {
+      return { kind: 'ground', x: point.x, z: point.z }
+    }
+    return { kind: 'none' }
+  }
+
+  /** Where the pointer meets the horizontal plane through `height`. */
+  const planePoint = (
+    clientX: number,
+    clientY: number,
+    height: number,
+  ): { x: number; z: number } | null => {
+    aim(clientX, clientY)
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -height)
+    const point = new THREE.Vector3()
+    if (!raycaster.ray.intersectPlane(plane, point)) return null
+    return { x: point.x, z: point.z }
+  }
+
+  const placePointers = new Set<number>()
+  let placeStart: PlaceHit | null = null
+  let placePointer: { x: number; z: number } | null = null
+  let placeMoved = false
+
+  const resetPlacement = () => {
+    placePointers.clear()
+    placeStart = null
+    placePointer = null
+    placeMoved = false
+  }
+
+  const onPlaceDown = (event: PointerEvent) => {
+    if (!placing) return
+    placePointers.add(event.pointerId)
+    if (placePointers.size > 1) {
+      // A second finger means pinch or pan, not a placement.
+      placeStart = null
+      placePointer = null
+      return
+    }
+    placeStart = pickSurface(event.clientX, event.clientY)
+    placePointer = placeStart.kind === 'none' ? null : { x: placeStart.x, z: placeStart.z }
+    placeMoved = false
+  }
+
+  const onPlaceMove = (event: PointerEvent) => {
+    if (!placing || !placeStart || placeStart.kind === 'none') return
+    if (!placePointers.has(event.pointerId)) return
+    // The drag runs across the face it started on, whatever the finger is over.
+    const height = placeStart.kind === 'surface' ? placeStart.y : 0
+    const point = planePoint(event.clientX, event.clientY, height)
+    if (!point) return
+    placePointer = point
+    placeMoved = placeMoved || Math.hypot(event.clientX - startX, event.clientY - startY) > TAP_SLOP
+  }
+
+  const onPlaceUp = (event: PointerEvent) => {
+    if (!placing) return
+    placePointers.delete(event.pointerId)
+    if (placePointers.size > 0) return
+    const start = placeStart
+    const pointer = placePointer
+    const moved = placeMoved
+    resetPlacement()
+    if (!start || start.kind === 'none') return
+    if (!moved || !pointer) {
+      callbacks.onPlace(start)
+      return
+    }
+    callbacks.onFill({ start, pointer })
+  }
+
+  const onPlaceCancel = (event: PointerEvent) => {
+    placePointers.delete(event.pointerId)
+    if (placePointers.size === 0) resetPlacement()
+  }
+
   const dom = renderer.domElement
   // Capture phase, so a handle grab happens before the camera controls see it.
   dom.addEventListener('pointerdown', onGizmoDown, true)
   dom.addEventListener('pointermove', onGizmoMove, true)
   dom.addEventListener('pointerup', onGizmoUp, true)
   dom.addEventListener('pointercancel', onGizmoCancel, true)
+  dom.addEventListener('pointerdown', onPlaceDown, true)
+  dom.addEventListener('pointermove', onPlaceMove, true)
+  dom.addEventListener('pointerup', onPlaceUp, true)
+  dom.addEventListener('pointercancel', onPlaceCancel, true)
   dom.addEventListener('pointerdown', onPointerDown)
   dom.addEventListener('pointerup', onPointerUp)
   dom.addEventListener('pointercancel', onPointerCancel)
@@ -577,6 +704,8 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     },
     setPlacing(next) {
       placing = next
+      controls.enableRotate = !next
+      if (!next) resetPlacement()
       dom.style.cursor = next ? 'crosshair' : moving ? 'move' : ''
     },
     setMoving(next) {
@@ -590,6 +719,10 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       dom.removeEventListener('pointermove', onGizmoMove, true)
       dom.removeEventListener('pointerup', onGizmoUp, true)
       dom.removeEventListener('pointercancel', onGizmoCancel, true)
+      dom.removeEventListener('pointerdown', onPlaceDown, true)
+      dom.removeEventListener('pointermove', onPlaceMove, true)
+      dom.removeEventListener('pointerup', onPlaceUp, true)
+      dom.removeEventListener('pointercancel', onPlaceCancel, true)
       dom.removeEventListener('pointerdown', onPointerDown)
       dom.removeEventListener('pointerup', onPointerUp)
       dom.removeEventListener('pointercancel', onPointerCancel)
@@ -941,21 +1074,8 @@ function drawCloud(
   }
 }
 
-/**
- * Half-extents of a part's box once it is turned: the axis-aligned shadow it
- * covers, which is what a camera has to fit around the part.
- */
-export function partShadow(size: Vec3, rotation: Vec3): Vec3 {
-  const quaternion = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(
-      THREE.MathUtils.degToRad(rotation[0]),
-      THREE.MathUtils.degToRad(rotation[1]),
-      THREE.MathUtils.degToRad(rotation[2]),
-    ),
-  )
-  const half = new THREE.Vector3(size[0] / 2, size[1] / 2, size[2] / 2).applyQuaternion(quaternion)
-  return [Math.abs(half.x), Math.abs(half.y), Math.abs(half.z)]
-}
+// The shadow maths lives with the part model, so placement and framing share it.
+export { partShadow } from '../parts'
 
 function createPartMesh(part: Part): THREE.Mesh {
   const mesh = new THREE.Mesh(partGeometry(part), createPartMaterial(part))

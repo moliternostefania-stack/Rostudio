@@ -73,6 +73,42 @@ export function getSpec(shape: PartShape): PartSpec {
   return PART_SPECS.find((spec) => spec.shape === shape) ?? PART_SPECS[0]
 }
 
+/**
+ * Half-extents of a part's box once it is turned: the axis-aligned shadow it
+ * covers. Matches three's Euler 'XYZ' rotation order, which is what the meshes
+ * use, so this is the same box the viewport draws and the camera frames.
+ */
+export function partShadow(size: Vec3, rotation: Vec3): Vec3 {
+  const [rx, ry, rz] = rotation.map((value) => (value * Math.PI) / 180) as Vec3
+  const a = Math.cos(rx)
+  const b = Math.sin(rx)
+  const c = Math.cos(ry)
+  const d = Math.sin(ry)
+  const e = Math.cos(rz)
+  const f = Math.sin(rz)
+  const hx = size[0] / 2
+  const hy = size[1] / 2
+  const hz = size[2] / 2
+  // Rows of the rotation matrix, as three builds it for Euler order 'XYZ'.
+  const m11 = c * e
+  const m12 = -c * f
+  const m13 = d
+  const m21 = a * f + b * e * d
+  const m22 = a * e - b * f * d
+  const m23 = -b * c
+  const m31 = b * f - a * e * d
+  const m32 = b * e + a * f * d
+  const m33 = a * c
+  // Quarter turns leave float dust (cos 90 is not quite 0); keep the extents
+  // exact so a face and the parts laid on it land on whole numbers.
+  const clean = (value: number) => (Math.abs(value) < 1e-9 ? 0 : Math.round(value * 1e9) / 1e9)
+  return [
+    clean(Math.abs(m11) * hx + Math.abs(m12) * hy + Math.abs(m13) * hz),
+    clean(Math.abs(m21) * hx + Math.abs(m22) * hy + Math.abs(m23) * hz),
+    clean(Math.abs(m31) * hx + Math.abs(m32) * hy + Math.abs(m33) * hz),
+  ]
+}
+
 /** The centre of the 4-stud cell that contains `value`. */
 export function snapToCellCenter(value: number): number {
   return Math.floor(value / STUD_GRID) * STUD_GRID + STUD_GRID / 2
