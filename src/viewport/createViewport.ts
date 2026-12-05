@@ -148,6 +148,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   const partsGroup = new THREE.Group()
   scene.add(partsGroup)
   const partMeshes = new Map<string, THREE.Mesh>()
+  const partsById = new Map<string, Part>()
   const outlines = new Map<string, THREE.LineSegments>()
   let selectedIds = options.selectedIds
   let placing = options.placing
@@ -245,6 +246,9 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   }
 
   const syncParts = (parts: Part[]) => {
+    // Focus frames from the parts themselves, rotations included.
+    partsById.clear()
+    for (const part of parts) partsById.set(part.id, part)
     const seen = new Set<string>()
     for (const part of parts) {
       seen.add(part.id)
@@ -516,18 +520,18 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     focus(ids) {
       // With nothing selected, frame the whole build instead of a point in
       // space; with no parts at all there is nothing to frame, so stay put.
-      const wanted = ids.length > 0 ? ids : [...partMeshes.keys()]
-      const chosen = wanted
-        .map((id) => partMeshes.get(id))
-        .filter((mesh): mesh is THREE.Mesh => mesh !== undefined)
+      const chosen = (ids.length > 0 ? ids.map((id) => partsById.get(id)) : [...partsById.values()])
+        .filter((part): part is Part => part !== undefined)
       if (chosen.length === 0) return
 
       const box = new THREE.Box3()
-      for (const mesh of chosen) {
-        const size = mesh.userData.size as Vec3
-        const half = new THREE.Vector3(size[0] / 2, size[1] / 2, size[2] / 2)
-        box.expandByPoint(mesh.position.clone().sub(half))
-        box.expandByPoint(mesh.position.clone().add(half))
+      for (const part of chosen) {
+        // A turned part covers more ground than its unturned size suggests, so
+        // the box is built from the shadow it actually covers.
+        const half = partShadow(part.size, part.rotation)
+        const centre = new THREE.Vector3(part.position[0], part.position[1], part.position[2])
+        box.expandByPoint(centre.clone().sub(new THREE.Vector3(half[0], half[1], half[2])))
+        box.expandByPoint(centre.clone().add(new THREE.Vector3(half[0], half[1], half[2])))
       }
       const centre = box.getCenter(new THREE.Vector3())
       const radius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 1.5)
@@ -935,6 +939,22 @@ function drawCloud(
     ctx.fill()
     ctx.restore()
   }
+}
+
+/**
+ * Half-extents of a part's box once it is turned: the axis-aligned shadow it
+ * covers, which is what a camera has to fit around the part.
+ */
+export function partShadow(size: Vec3, rotation: Vec3): Vec3 {
+  const quaternion = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(
+      THREE.MathUtils.degToRad(rotation[0]),
+      THREE.MathUtils.degToRad(rotation[1]),
+      THREE.MathUtils.degToRad(rotation[2]),
+    ),
+  )
+  const half = new THREE.Vector3(size[0] / 2, size[1] / 2, size[2] / 2).applyQuaternion(quaternion)
+  return [Math.abs(half.x), Math.abs(half.y), Math.abs(half.z)]
 }
 
 function createPartMesh(part: Part): THREE.Mesh {

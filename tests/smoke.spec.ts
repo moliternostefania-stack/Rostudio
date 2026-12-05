@@ -6,7 +6,7 @@ import {
   RING_MAX_PIXELS,
   RING_MIN_PIXELS,
 } from '../src/viewport/gizmo'
-import { START_CAMERA, VIEWPORT_FOV } from '../src/viewport/createViewport'
+import { START_CAMERA, VIEWPORT_FOV, partShadow } from '../src/viewport/createViewport'
 import { placeToRbxlx } from '../src/export/rbxlx'
 import type { Project } from '../src/types'
 
@@ -533,7 +533,7 @@ async function redPixels(
   )
 }
 
-test('Focus frames one part, then the group, and an empty place stays put', async ({ page }) => {
+test('Focus frames one part, then the group', async ({ page }) => {
   await newPlaceWithBlock(page)
   await page.getByRole('button', { name: 'Select', exact: true }).click()
 
@@ -600,20 +600,31 @@ test('Focus frames one part, then the group, and an empty place stays put', asyn
   expect(left.count).toBeGreaterThan(200)
   expect(right.count).toBeGreaterThan(200)
 
-  // With nothing selected the whole build is framed, from wherever the camera
-  // is: zoom right out first, so re-framing has real work to do.
+})
+
+test('Focus frames the whole build when nothing is selected', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+
+  // A red block far off the middle, so framing the build has work to do.
+  await openPanel(page, 'Properties')
+  await page.getByRole('button', { name: 'Bright red' }).click()
+  await page.locator('.prop-input').nth(0).fill('200')
+  await expect.poll(async () => (await savedParts(page))[0].position[0]).toBe(200)
+  await closePanel(page)
+
+  // Look down and zoom right out, so re-framing has real work to do.
+  const box = await canvasBox(page)
   await page.getByRole('button', { name: 'Top view' }).click()
   await page.waitForTimeout(600)
   await page.mouse.move(195, 500)
   await page.mouse.wheel(0, 1600)
   await page.waitForTimeout(900)
-  await page.getByRole('button', { name: 'Select', exact: true }).click()
+
+  // A tap on the sky clears the selection, which the hint confirms.
   await page.mouse.click(200, 240)
-  // Multi mode is still on, so its own hint would hide an empty selection;
-  // turning it off leaves the "nothing selected" hint, which proves the tap
-  // cleared the selection.
-  await page.getByRole('button', { name: 'Multi' }).click()
   await expect(page.locator('.hint')).toContainText('Drag to orbit')
+
   await captureFrame(page, 'zoomed-out')
   await page.getByRole('button', { name: 'Focus camera' }).click()
   await page.waitForTimeout(900)
@@ -755,4 +766,83 @@ test('the .rbxlx export carries every shape and material', () => {
   expect(xml).toContain('<token name="Material">288</token>') // Neon
   expect(xml).toContain('<token name="shape">4</token>') // CornerWedge
   expect(xml).toContain('<float name="Transparency">0.35</float>') // Glass is see-through
+})
+
+test('a turned part covers its turned box when the camera frames it', () => {
+  // A plank 64 studs long, given a quarter turn: its shadow swaps X and Z.
+  const turned = partShadow([4, 4, 64], [0, 90, 0])
+  expect(turned[0]).toBeCloseTo(32, 5)
+  expect(turned[1]).toBeCloseTo(2, 5)
+  expect(turned[2]).toBeCloseTo(2, 5)
+  // Unturned, the same plank is thin across X and long across Z.
+  expect(partShadow([4, 4, 64], [0, 0, 0]).map((value) => Math.round(value))).toEqual([2, 2, 32])
+  // A half turn is the same shadow as no turn at all.
+  expect(partShadow([10, 4, 6], [0, 180, 0]).map((value) => Math.round(value))).toEqual([5, 2, 3])
+})
+
+test('Focus frames a turned part by the box it really covers', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+
+  type Edit = {
+    colour?: string
+    size?: [number, number, number]
+    position?: [number | null, number | null, number | null]
+  }
+
+  /** Colour, size and position in one visit to the Properties drawer. */
+  const edit = async ({ colour, size, position }: Edit) => {
+    await openPanel(page, 'Properties')
+    if (colour) await page.getByRole('button', { name: colour }).click()
+    if (size) {
+      for (const [index, value] of size.entries()) {
+        await page.locator('.prop-input').nth(3 + index).fill(String(value))
+        await page.waitForTimeout(120)
+      }
+    }
+    if (position) {
+      for (const [index, value] of position.entries()) {
+        if (value === null) continue
+        await page.locator('.prop-input').nth(index).fill(String(value))
+        await page.waitForTimeout(120)
+      }
+    }
+    await closePanel(page)
+  }
+
+  // Block 1: a 64-stud plank along Z, then turned so it lies along X instead.
+  await edit({ colour: 'Bright blue', size: [4, 4, 64], position: [0, null, 0] })
+  await page.getByRole('button', { name: 'Rotate', exact: true }).click()
+  await page.getByRole('button', { name: 'Rotate 90 degrees right' }).click()
+  await expect.poll(async () => (await savedParts(page))[0].rotation[1]).toBe(90)
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+
+  // Block 2: a yellow cube 40 studs right, which stretches the group's box.
+  await page.getByRole('button', { name: 'Duplicate' }).click()
+  await edit({ colour: 'Bright yellow', size: [4, 4, 4], position: [40, null, 0] })
+
+  // Block 3: a red cube resting on the plank at the true centre of the group,
+  // so its pixels show where Focus actually aimed the camera.
+  await page.getByRole('button', { name: 'Duplicate' }).click()
+  await edit({ colour: 'Bright red', size: [6, 6, 6], position: [5, 7, 0] })
+
+  // All three: the red cube is still selected, so two row taps finish the set.
+  await page.getByRole('button', { name: 'Multi' }).click()
+  await openPanel(page, 'Explorer')
+  await drawer(page).getByRole('button', { name: 'Block 1' }).click()
+  await drawer(page).getByRole('button', { name: 'Block 2' }).click()
+  await closePanel(page)
+  expect(await savedParts(page)).toHaveLength(3)
+
+  const box = await canvasBox(page)
+  await page.getByRole('button', { name: 'Focus camera' }).click()
+  await page.waitForTimeout(1000)
+  await captureFrame(page, 'turned-group')
+  const marker = await redPixels(page, 'turned-group', box)
+  expect(marker.count).toBeGreaterThan(200)
+  // The turned plank reaches 32 studs along X, so the group's box runs from
+  // -32 to 42 and is centred at x = 5 -- exactly where the red cube sits.
+  // Framing built from the unturned plank would aim at x = 20 and put the
+  // cube a sixth of the screen off centre.
+  expect(Math.abs(marker.cx - 0.5)).toBeLessThan(0.06)
 })
