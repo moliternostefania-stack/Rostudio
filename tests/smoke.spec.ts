@@ -8,6 +8,7 @@ type StoredPart = {
 
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo' })
 const redo = (page: Page) => page.getByRole('button', { name: 'Redo' })
+const drawer = (page: Page) => page.locator('aside.drawer')
 
 /** The place as the app saved it, which is what a reload would restore. */
 async function savedParts(page: Page): Promise<StoredPart[]> {
@@ -18,18 +19,34 @@ async function savedParts(page: Page): Promise<StoredPart[]> {
   })
 }
 
+/** Opens the drawer, or switches it when it is already open. */
+async function openPanel(page: Page, name: 'Explorer' | 'Properties') {
+  if (await drawer(page).isVisible()) {
+    await drawer(page).getByRole('button', { name }).click()
+    return
+  }
+  await page.getByRole('button', { name }).first().click()
+  await expect(drawer(page)).toBeVisible()
+}
+
+/** The scrim sits under the drawer, so clicks on it are intercepted. */
+async function closePanel(page: Page) {
+  await drawer(page).getByRole('button', { name: 'Close panel' }).click()
+  await expect(drawer(page)).toBeHidden()
+}
+
 /** Selects Block 1 by tapping it, falling back to the Explorer row. */
 async function selectBlockOne(page: Page) {
   await page.getByRole('button', { name: 'Select' }).click()
   await page.mouse.click(240, 425)
-  await page.getByRole('button', { name: 'Properties' }).first().click()
-  if (!(await page.locator('.prop-name').isVisible())) {
-    await page.getByRole('button', { name: 'Explorer' }).first().click()
-    await page.locator('aside').getByRole('button', { name: 'Block 1' }).click()
-    await page.locator('aside').getByRole('button', { name: 'Properties' }).click()
+  await openPanel(page, 'Properties')
+  if (!(await page.locator('.prop-name').isVisible({ timeout: 2_000 }))) {
+    await openPanel(page, 'Explorer')
+    await drawer(page).getByRole('button', { name: 'Block 1' }).click()
+    await openPanel(page, 'Properties')
   }
   await expect(page.locator('.prop-name')).toHaveText('Block 1')
-  await page.getByRole('button', { name: 'Close panel' }).first().click()
+  await closePanel(page)
 }
 
 /** A new baseplate place with one block dropped in the middle of the view. */
@@ -67,22 +84,23 @@ test('insert, select, nudge, typed size, undo/redo and delete', async ({ page })
 
   await undo(page).click()
   expect((await savedParts(page))[0].position).toEqual(inserted.position)
-  await expect(undo(page)).toBeDisabled()
+  // The insert is still on the stack, so there is one more step to take back.
+  await expect(undo(page)).toBeEnabled()
   await expect(redo(page)).toBeEnabled()
 
   await redo(page).click()
   expect((await savedParts(page))[0].position).toEqual(nudged[0].position)
   await expect(redo(page)).toBeDisabled()
 
-  // A typed size is exact, and is one undo step even though it commits per key.
-  await page.getByRole('button', { name: 'Properties' }).first().click()
+  // A typed size is exact, acts as one undo step, and redo puts it back.
+  await openPanel(page, 'Properties')
   await page.locator('.prop-input').nth(3).fill('12')
   await expect.poll(async () => (await savedParts(page))[0].size[0]).toBe(12)
   await undo(page).click()
   expect((await savedParts(page))[0].size).toEqual([4, 4, 4])
   await redo(page).click()
   expect((await savedParts(page))[0].size[0]).toBe(12)
-  await page.getByRole('button', { name: 'Close panel' }).first().click()
+  await closePanel(page)
 
   // Delete is undoable, and redo removes the part again.
   await page.getByRole('button', { name: 'Delete' }).click()

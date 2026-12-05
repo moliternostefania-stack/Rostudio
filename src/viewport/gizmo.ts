@@ -8,6 +8,8 @@ export type GizmoChange = GizmoHit & { delta: number }
 
 export type Gizmo = {
   update: (box: { position: Vec3; size: Vec3 } | null, tool: Tool) => void
+  /** Keeps the handles a constant size on screen as the camera moves. */
+  setCamera: (camera: THREE.PerspectiveCamera, viewportHeight: number) => void
   hitTest: (raycaster: THREE.Raycaster) => GizmoHit | null
   dispose: () => void
 }
@@ -21,6 +23,13 @@ const GRAB_RADIUS = 7.5
 const ARROW_LENGTH = 7
 const TIP_LENGTH = 4
 const SCALE_CUBE = 3.4
+/** An arrow is this many pixels long however far the camera is. */
+const HANDLE_PIXELS = 88
+/** The rotate ring stays between these radii on screen, so it can always be hit. */
+const RING_MIN_PIXELS = 74
+const RING_MAX_PIXELS = 180
+/** Arrow length in its own units, before the screen scale is applied. */
+const GIZMO_UNITS = ARROW_LENGTH + TIP_LENGTH
 
 export function createGizmo(scene: THREE.Scene): Gizmo {
   const root = new THREE.Group()
@@ -101,7 +110,7 @@ export function createGizmo(scene: THREE.Scene): Gizmo {
 
   // Rotate: a flat ring around the part, dragged to turn it.
   const rotateGroup = new THREE.Group()
-  const ringGeometry = new THREE.RingGeometry(0.95, 1.05, 72)
+  const ringGeometry = new THREE.RingGeometry(0.92, 1.08, 72)
   ringGeometry.rotateX(-Math.PI / 2)
   geometries.push(ringGeometry)
   const ring = new THREE.Mesh(ringGeometry, makeMaterial(0xffc95c, 0.9))
@@ -110,13 +119,41 @@ export function createGizmo(scene: THREE.Scene): Gizmo {
   handle(rotateGroup, ring, rotateHit)
   root.add(rotateGroup)
 
+  // Studs per screen pixel at the current camera distance, refreshed per frame.
+  let worldPerPixel = 0.123
+  let half: Vec3 = [2, 2, 2]
+
+  /**
+   * Handles are sized in pixels, not studs: the same arrow has to stay
+   * grabbable on a part that fills the screen and on one 300 studs away. The
+   * group positions below stay in studs, so only the geometry is scaled.
+   */
+  const applyScreenScale = () => {
+    const scale = (HANDLE_PIXELS * worldPerPixel) / GIZMO_UNITS
+    arrowGroups.forEach((group) => group.scale.setScalar(scale))
+    scaleGroups.forEach((group) => group.scale.setScalar(scale))
+    // The ring hugs the part, but never shrinks out of reach or grows past the
+    // edge of the screen, which is what a part-sized ring does up close.
+    const wanted = (Math.max(half[0], half[2]) + 8) / worldPerPixel
+    const ringPixels = Math.min(Math.max(wanted, RING_MIN_PIXELS), RING_MAX_PIXELS)
+    rotateGroup.scale.setScalar(ringPixels * worldPerPixel)
+  }
+
+  const setCamera = (camera: THREE.PerspectiveCamera, viewportHeight: number) => {
+    if (!root.visible) return
+    const distance = camera.position.distanceTo(root.position)
+    const visibleHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+    worldPerPixel = visibleHeight / Math.max(viewportHeight, 1)
+    applyScreenScale()
+  }
+
   const update = (box: { position: Vec3; size: Vec3 } | null, tool: Tool) => {
     const showing = box !== null && (tool === 'move' || tool === 'scale' || tool === 'rotate')
     root.visible = showing
     if (!box || !showing) return
 
     root.position.set(box.position[0], box.position[1], box.position[2])
-    const half: Vec3 = [box.size[0] / 2, box.size[1] / 2, box.size[2] / 2]
+    half = [box.size[0] / 2, box.size[1] / 2, box.size[2] / 2]
 
     arrowGroups.forEach((group, axis) => {
       group.visible = tool === 'move'
@@ -135,7 +172,7 @@ export function createGizmo(scene: THREE.Scene): Gizmo {
       )
     })
     rotateGroup.visible = tool === 'rotate'
-    rotateGroup.scale.setScalar(Math.max(half[0], half[2]) + 8)
+    applyScreenScale()
   }
 
   const hitTest = (raycaster: THREE.Raycaster): GizmoHit | null => {
@@ -155,5 +192,5 @@ export function createGizmo(scene: THREE.Scene): Gizmo {
     materials.forEach((material) => material.dispose())
   }
 
-  return { update, hitTest, dispose }
+  return { update, setCamera, hitTest, dispose }
 }

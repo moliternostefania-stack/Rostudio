@@ -413,6 +413,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
 
   renderer.setAnimationLoop(() => {
     controls.update()
+    gizmo.setCamera(camera, container.clientHeight || 1)
     // Keep the shadow box centred on what the camera is looking at, so parts
     // near the user get crisp shadows instead of a blur across the whole plate.
     sun.position.copy(controls.target).add(sunOffset)
