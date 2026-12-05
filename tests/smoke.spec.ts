@@ -564,7 +564,6 @@ test('Focus frames one part, then the group', async ({ page }) => {
   const size = async (height: number) => {
     for (const [index, value] of [12, height, 12].entries()) {
       await page.locator('.prop-input').nth(3 + index).fill(String(value))
-      await page.waitForTimeout(120)
     }
   }
   await openPanel(page, 'Properties')
@@ -573,14 +572,10 @@ test('Focus frames one part, then the group', async ({ page }) => {
   await page.locator('.prop-input').nth(2).fill('0')
   await closePanel(page)
 
-  // A second block of the same size and colour, mirrored across the origin.
-  await page.getByRole('button', { name: 'Insert part' }).click()
-  await page.getByRole('button', { name: /^Block/ }).click()
-  await page.mouse.click(240, 470)
+  // A duplicate carries the same size and colour; move it across the origin.
+  await page.getByRole('button', { name: 'Duplicate' }).click()
   await expect.poll(async () => (await savedParts(page)).length).toBe(2)
   await openPanel(page, 'Properties')
-  await page.getByRole('button', { name: 'Bright red' }).click()
-  await size(12)
   await page.locator('.prop-input').nth(0).fill('12')
   await page.locator('.prop-input').nth(2).fill('0')
   await closePanel(page)
@@ -797,14 +792,12 @@ test('Focus frames a turned part by the box it really covers', async ({ page }) 
     if (size) {
       for (const [index, value] of size.entries()) {
         await page.locator('.prop-input').nth(3 + index).fill(String(value))
-        await page.waitForTimeout(120)
       }
     }
     if (position) {
       for (const [index, value] of position.entries()) {
         if (value === null) continue
         await page.locator('.prop-input').nth(index).fill(String(value))
-        await page.waitForTimeout(120)
       }
     }
     await closePanel(page)
