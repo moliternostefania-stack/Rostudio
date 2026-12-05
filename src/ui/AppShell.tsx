@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
+import { App as DeviceApp } from '@capacitor/app'
 import {
   createPart,
   duplicatePart,
@@ -43,6 +45,32 @@ export function AppShell({ project, onBack, onChange }: Props) {
 
   const selectedPart = parts.find((part) => part.id === selectedId) ?? null
   const moving = tool === 'move' && selectedPart !== null
+
+  // Android's back gesture closes what is open before it leaves the place.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return
+    let remove: (() => void) | undefined
+    void DeviceApp.addListener('backButton', () => {
+      if (panel) return setPanel(null)
+      if (publishOpen) return setPublishOpen(false)
+      if (insertOpen) {
+        setInsertOpen(false)
+        if (!insertShape) setTool('select')
+        return
+      }
+      if (insertShape) {
+        setInsertShape(null)
+        setTool('select')
+        return
+      }
+      if (tool !== 'select') return setTool('select')
+      if (selectedId) return setSelectedId(null)
+      onBack()
+    }).then((listener) => {
+      remove = () => void listener.remove()
+    })
+    return () => remove?.()
+  }, [panel, publishOpen, insertOpen, insertShape, tool, selectedId, onBack])
 
   const { canUndo, canRedo, record, undo, redo } = usePartHistory()
 
@@ -288,7 +316,9 @@ export function AppShell({ project, onBack, onChange }: Props) {
         )}
       </div>
 
-      {publishOpen && <PublishSheet onClose={() => setPublishOpen(false)} />}
+      {publishOpen && (
+        <PublishSheet project={project} onClose={() => setPublishOpen(false)} />
+      )}
     </div>
   )
 }

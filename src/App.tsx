@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
+import { App as DeviceApp } from '@capacitor/app'
 import { AppShell } from './ui/AppShell'
 import { HomeScreen } from './ui/HomeScreen'
 import { createProject, loadProjects, saveProjects } from './projects'
@@ -8,6 +10,18 @@ export default function App() {
   const [projects, setProjects] = useState<Project[]>(() => loadProjects())
   const [activeId, setActiveId] = useState<string | null>(null)
   const active = projects.find((project) => project.id === activeId) ?? null
+
+  // On the places list there is nowhere left to go, so back leaves the app.
+  useEffect(() => {
+    if (active || !Capacitor.isNativePlatform()) return
+    let remove: (() => void) | undefined
+    void DeviceApp.addListener('backButton', () => {
+      void DeviceApp.exitApp()
+    }).then((listener) => {
+      remove = () => void listener.remove()
+    })
+    return () => remove?.()
+  }, [active])
 
   const startProject = (template: TemplateId) => {
     const project = createProject(projects, template)

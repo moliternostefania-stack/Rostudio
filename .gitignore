@@ -5,3 +5,7 @@ dist-ssr
 .DS_Store
 .vite
 artifacts
+
+# Release signing material — never committed. See README.
+android/keystore.properties
+android/*.jks
