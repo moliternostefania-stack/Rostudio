@@ -144,6 +144,72 @@ function ringPoint(
   )
 }
 
+/**
+ * Keeps a frame of the whole window so the view can be compared later, which is
+ * how these tests check what the part actually renders as.
+ */
+async function captureFrame(page: Page, name: string) {
+  await page.mouse.move(70, 120)
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  const shot = (await page.screenshot()).toString('base64')
+  await page.evaluate(
+    async ({ shot, name }) => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${shot}`
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('no 2d context')
+      context.drawImage(image, 0, 0)
+      const frames = ((window as unknown as { __frames?: Record<string, ImageData> }).__frames ??= {})
+      frames[name] = context.getImageData(0, 0, canvas.width, canvas.height)
+    },
+    { shot, name },
+  )
+}
+
+/**
+ * How many pixels of the 3D view differ noticeably between two frames. Only the
+ * canvas is compared, so the undo and redo buttons changing state cannot move
+ * the number, and the drawer has to be closed so it does not hide the part.
+ */
+async function frameDiff(
+  page: Page,
+  left: string,
+  right: string,
+  box: { x: number; y: number; w: number; h: number },
+) {
+  return page.evaluate(
+    ({ left, right, box }) => {
+      const frames = (window as unknown as { __frames: Record<string, ImageData> }).__frames
+      const a = frames[left]
+      const b = frames[right]
+      const ratio = a.width / window.innerWidth
+      const x0 = Math.round(box.x * ratio)
+      const y0 = Math.round(box.y * ratio)
+      const x1 = Math.round((box.x + box.w) * ratio)
+      const y1 = Math.round((box.y + box.h) * ratio)
+      let changed = 0
+      for (let y = y0; y < y1; y += 1) {
+        for (let x = x0; x < x1; x += 1) {
+          const i = (y * a.width + x) * 4
+          if (
+            Math.abs(a.data[i] - b.data[i]) > 12 ||
+            Math.abs(a.data[i + 1] - b.data[i + 1]) > 12 ||
+            Math.abs(a.data[i + 2] - b.data[i + 2]) > 12
+          ) {
+            changed += 1
+          }
+        }
+      }
+      return changed
+    },
+    { left, right, box },
+  )
+}
+
 /** Grabs a handle and drags it, the way a thumb would. */
 async function dragHandle(
   page: Page,
@@ -310,4 +376,48 @@ test('dragging each handle edits the part on that axis and undoes in one step', 
   expect(turned.size).toEqual(before.size)
   expect(turned.position).toEqual(before.position)
   await expectOneStep(page, before, turned)
+})
+
+test('a mistyped size is one undoable step, in the field and in the view', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await selectBlockOne(page)
+
+  const before = (await savedParts(page))[0]
+  expect(before.size).toEqual([4, 4, 4])
+  const box = await canvasBox(page)
+  // The drawer covers the whole view at phone size, so the view is only
+  // comparable with the panel closed.
+  await captureFrame(page, 'before')
+
+  await openPanel(page, 'Properties')
+  const sizeX = page.locator('.prop-input').nth(3)
+  await expect(sizeX).toHaveValue('4')
+
+  // Type a wrong size, keystroke by keystroke rather than in one go.
+  await sizeX.click()
+  await sizeX.press('Control+a')
+  await sizeX.pressSequentially('36')
+  await expect.poll(async () => (await savedParts(page))[0].size[0]).toBe(36)
+  await expect(sizeX).toHaveValue('36')
+  await closePanel(page)
+  await captureFrame(page, 'wrong')
+  expect(await frameDiff(page, 'before', 'wrong', box)).toBeGreaterThan(2000)
+
+  // One undo takes the whole edit back, in the field and in the view.
+  await undo(page).click()
+  expect((await savedParts(page))[0].size).toEqual(before.size)
+  await openPanel(page, 'Properties')
+  await expect(page.locator('.prop-input').nth(3)).toHaveValue('4')
+  await closePanel(page)
+  await captureFrame(page, 'restored')
+  expect(await frameDiff(page, 'before', 'restored', box)).toBeLessThan(400)
+
+  // One redo puts the mistyped size back.
+  await redo(page).click()
+  expect((await savedParts(page))[0].size[0]).toBe(36)
+  await openPanel(page, 'Properties')
+  await expect(page.locator('.prop-input').nth(3)).toHaveValue('36')
+  await closePanel(page)
+  await captureFrame(page, 'reapplied')
+  expect(await frameDiff(page, 'wrong', 'reapplied', box)).toBeLessThan(400)
 })
