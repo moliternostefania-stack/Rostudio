@@ -24,12 +24,14 @@ const ARROW_LENGTH = 7
 const TIP_LENGTH = 4
 const SCALE_CUBE = 3.4
 /** An arrow is this many pixels long however far the camera is. */
-const HANDLE_PIXELS = 88
+export const HANDLE_PIXELS = 88
 /** The rotate ring stays between these radii on screen, so it can always be hit. */
-const RING_MIN_PIXELS = 74
-const RING_MAX_PIXELS = 180
+export const RING_MIN_PIXELS = 74
+export const RING_MAX_PIXELS = 180
 /** Arrow length in its own units, before the screen scale is applied. */
-const GIZMO_UNITS = ARROW_LENGTH + TIP_LENGTH
+export const GIZMO_UNITS = ARROW_LENGTH + TIP_LENGTH
+/** Where each handle's grab area sits along its axis, in gizmo units. */
+export const GIZMO_TIPS = { move: ARROW_LENGTH + TIP_LENGTH / 2, scale: ARROW_LENGTH } as const
 
 export function createGizmo(scene: THREE.Scene): Gizmo {
   const root = new THREE.Group()

@@ -1,4 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
+import {
+  GIZMO_TIPS,
+  GIZMO_UNITS,
+  HANDLE_PIXELS,
+  RING_MAX_PIXELS,
+  RING_MIN_PIXELS,
+} from '../src/viewport/gizmo'
 
 type Vec3Tuple = [number, number, number]
 
@@ -60,13 +67,6 @@ async function selectBlockOne(page: Page) {
  */
 const CAMERA: Vec3Tuple = [62, 31, 62]
 const FOV = 55
-/** Handle geometry, in the units the gizmo is built from. */
-const GIZMO_UNITS = 11
-const HANDLE_PIXELS = 88
-const ARROW_TIP = 9
-const SCALE_TIP = 7
-const RING_MIN_PIXELS = 74
-const RING_MAX_PIXELS = 180
 
 const sub = (a: Vec3Tuple, b: Vec3Tuple): Vec3Tuple => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const dot = (a: Vec3Tuple, b: Vec3Tuple) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -120,7 +120,7 @@ function axisPoint(
   box: { x: number; y: number; w: number; h: number },
 ) {
   const scale = (HANDLE_PIXELS * worldPerPixel(centre, box)) / GIZMO_UNITS
-  const along = half[axis] + 1 + (kind === 'move' ? ARROW_TIP : SCALE_TIP) * scale + extra
+  const along = half[axis] + 1 + GIZMO_TIPS[kind] * scale + extra
   const world: Vec3Tuple = [centre[0], centre[1], centre[2]]
   world[axis] += along
   return project(world, box)
@@ -252,7 +252,7 @@ test('a reload keeps the place but starts with empty history', async ({ page }) 
   await expect(redo(page)).toBeDisabled()
 })
 
-test('dragging the Move, Rotate and Scale handles edits the part and undoes in one step', async ({
+test('dragging each handle edits the part on that axis and undoes in one step', async ({
   page,
 }) => {
   await newPlaceWithBlock(page)
@@ -262,40 +262,51 @@ test('dragging the Move, Rotate and Scale handles edits the part and undoes in o
   const centre: Vec3Tuple = [before.position[0], before.position[1], before.position[2]]
   const half: Vec3Tuple = [before.size[0] / 2, before.size[1] / 2, before.size[2] / 2]
   const box = await canvasBox(page)
+  const axes = [0, 1, 2] as const
 
-  // Move: pull the green Y arrow up the screen.
+  // Move: every arrow slides the part along its own axis, snapped to 4 studs.
   await page.getByRole('button', { name: 'Move', exact: true }).click()
-  await dragHandle(
-    page,
-    axisPoint(centre, half, 1, 'move', 0, box),
-    axisPoint(centre, half, 1, 'move', 12, box),
-  )
-  const moved = (await savedParts(page))[0]
-  expect(moved.position[1]).toBeGreaterThan(before.position[1])
-  expect((moved.position[1] - before.position[1]) % 4).toBe(0)
-  expect([moved.position[0], moved.position[2]]).toEqual([before.position[0], before.position[2]])
-  expect(moved.size).toEqual(before.size)
-  await expectOneStep(page, before, moved)
+  for (const axis of axes) {
+    await dragHandle(
+      page,
+      axisPoint(centre, half, axis, 'move', 0, box),
+      axisPoint(centre, half, axis, 'move', 12, box),
+    )
+    const moved = (await savedParts(page))[0]
+    expect(moved.position[axis]).toBeGreaterThan(before.position[axis])
+    expect((moved.position[axis] - before.position[axis]) % 4).toBe(0)
+    for (const other of axes.filter((value) => value !== axis)) {
+      expect(moved.position[other]).toBe(before.position[other])
+    }
+    expect(moved.size).toEqual(before.size)
+    expect(moved.rotation).toEqual(before.rotation)
+    await expectOneStep(page, before, moved)
+  }
 
-  // Scale: the handle sits on the face, so dragging out 6 studs grows it by 12.
+  // Scale: the cube sits on the face, so dragging out 6 studs grows it by 12.
   await page.getByRole('button', { name: 'Scale', exact: true }).click()
-  await dragHandle(
-    page,
-    axisPoint(centre, half, 0, 'scale', 0, box),
-    axisPoint(centre, half, 0, 'scale', 6, box),
-  )
-  const scaled = (await savedParts(page))[0]
-  expect(scaled.size[0]).toBeGreaterThan(before.size[0])
-  expect((scaled.size[0] - before.size[0]) % 4).toBe(0)
-  expect([scaled.size[1], scaled.size[2]]).toEqual([before.size[1], before.size[2]])
-  await expectOneStep(page, before, scaled)
+  for (const axis of [0, 1] as const) {
+    await dragHandle(
+      page,
+      axisPoint(centre, half, axis, 'scale', 0, box),
+      axisPoint(centre, half, axis, 'scale', 6, box),
+    )
+    const scaled = (await savedParts(page))[0]
+    expect(scaled.size[axis]).toBeGreaterThan(before.size[axis])
+    expect((scaled.size[axis] - before.size[axis]) % 4).toBe(0)
+    for (const other of axes.filter((value) => value !== axis)) {
+      expect(scaled.size[other]).toBe(before.size[other])
+    }
+    await expectOneStep(page, before, scaled)
+  }
 
-  // Rotate: drag the ring a quarter turn, which snaps to 90°.
+  // Rotate: dragging the ring a quarter turn snaps to 90°.
   await page.getByRole('button', { name: 'Rotate', exact: true }).click()
   await dragHandle(page, ringPoint(centre, half, box, 90), ringPoint(centre, half, box, 180))
   const turned = (await savedParts(page))[0]
   expect(Math.abs(turned.rotation[1])).toBe(90)
   expect([turned.rotation[0], turned.rotation[2]]).toEqual([0, 0])
   expect(turned.size).toEqual(before.size)
+  expect(turned.position).toEqual(before.position)
   await expectOneStep(page, before, turned)
 })
