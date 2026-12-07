@@ -1097,3 +1097,45 @@ test('A drag previews the area it will fill before the finger lifts', async ({ p
   await expect(badge).toHaveCount(0)
   await expect.poll(async () => (await savedParts(page)).length).toBe(12)
 })
+
+test('A drag up a side face raises a column instead of a row on the ground', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Baseplate/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  const box = await canvasBox(page)
+  // A block at (2, 2, 2), a second stacked on it, and one in front of the lower one.
+  const ground = project([2, 0, 2], box)
+  await page.mouse.click(ground.x, ground.y)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(1)
+  const stacked = project([2, 4, 2], box)
+  await page.mouse.click(stacked.x, stacked.y)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+  const front = project([2, 0, 6], box)
+  await page.mouse.click(front.x, front.y)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(3)
+
+  // Climb the part of the +Z face the front block leaves free.
+  const from = project([2, 6, 4], box)
+  const to = project([2, 14, 4], box)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+
+  // Three levels are climbed, and the one already standing is not laid again.
+  await expect(page.locator('.fillcount')).toHaveText('2 parts')
+  await page.mouse.up()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(5)
+
+  const parts = await savedParts(page)
+  const column = parts.filter((part) => part.position[0] === 2 && part.position[2] === 6)
+  // One column beside the face, rising in steps of one part: the front block
+  // at 2 is joined by the two new levels, not duplicated or stacked elsewhere.
+  expect(column.map((part) => part.position[1]).sort((a, b) => a - b)).toEqual([2, 6, 10])
+  expect(new Set(parts.map((part) => `${part.position[0]}/${part.position[1]}/${part.position[2]}`)).size).toBe(5)
+})

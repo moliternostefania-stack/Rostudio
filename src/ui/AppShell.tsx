@@ -18,8 +18,8 @@ import { usePartHistory } from '../history'
 import { TEMPLATE_LABEL } from '../templates'
 import type { Part, PartMaterial, PartShape, Project, Tool, Vec3 } from '../types'
 import { Viewport } from '../viewport/Viewport'
-import type { FillRun, PlaceHit, ViewportHandle } from '../viewport/createViewport'
-import { partBody, plateSurface, restingPosition, fillCells, topSurface, type Surface } from '../placement'
+import type { FillRun, PlaceHit, ViewportHandle, WallRun } from '../viewport/createViewport'
+import { columnCells, fillCells, partBody, partBox, plateSurface, topSurface, type Surface } from '../placement'
 import type { GizmoChange } from '../viewport/gizmo'
 import { Explorer } from './Explorer'
 import { InsertSheet } from './InsertSheet'
@@ -215,6 +215,20 @@ export function AppShell({ project, onBack, onChange }: Props) {
     size: Vec3,
   ) => fillCells({ first, pointer, size, footprint: surface.footprint, taken: standingOn(surface) })
 
+  /** Commits parts at their exact centres, as one history step. */
+  const placeParts = (places: Vec3[]) => {
+    const shape = insertShape
+    if (!shape || places.length === 0) return
+    const existing = partsRef.current
+    const created: Part[] = []
+    for (const [x, y, z] of places) {
+      const part = createPart(shape, x, z, [...existing, ...created])
+      created.push({ ...part, position: [x, y, z] })
+    }
+    commitParts([...existing, ...created], places.length > 1 ? 'fill' : 'insert')
+    setSelectedIds(created.map((part) => part.id))
+  }
+
   const layParts = (
     surface: Surface,
     first: { x: number; z: number },
@@ -224,15 +238,22 @@ export function AppShell({ project, onBack, onChange }: Props) {
     if (!shape) return
     const spec = getSpec(shape)
     const cells = cellsFor(surface, first, pointer, spec.size)
-    if (cells.length === 0) return
-    const existing = partsRef.current
-    const created: Part[] = []
-    for (const cell of cells) {
-      const part = createPart(shape, cell.x, cell.z, [...existing, ...created])
-      created.push({ ...part, position: restingPosition(cell, surface, spec.size) })
-    }
-    commitParts([...existing, ...created], cells.length > 1 ? 'fill' : 'insert')
-    setSelectedIds(created.map((part) => part.id))
+    placeParts(cells.map((cell): Vec3 => [cell.x, surface.y + spec.size[1] / 2, cell.z]))
+  }
+
+  /** The column a wall drag would raise: the same cells the release lays. */
+  const wallPlaces = (wall: WallRun, surface: Surface, size: Vec3): Vec3[] => {
+    const support = partsRef.current.find((part) => part.id === wall.supportId)
+    if (!support) return []
+    return columnCells({
+      support: partBox(support),
+      normal: wall.normal,
+      at: wall.at,
+      height: wall.height,
+      size,
+      footprint: surface.footprint,
+      taken: partsRef.current.map(partBox),
+    })
   }
 
   /** The face under the pointer: the top of a part, or the plate. */
@@ -251,7 +272,12 @@ export function AppShell({ project, onBack, onChange }: Props) {
 
   const fillAcross = (fill: FillRun) => {
     if (!insertShape || fill.start.kind === 'none') return
-    layParts(surfaceUnder(fill.start), { x: fill.start.x, z: fill.start.z }, fill.pointer)
+    const surface = surfaceUnder(fill.start)
+    if (fill.wall) {
+      placeParts(wallPlaces(fill.wall, surface, getSpec(insertShape).size))
+      return
+    }
+    layParts(surface, { x: fill.start.x, z: fill.start.z }, fill.pointer)
   }
 
   /**
@@ -267,9 +293,13 @@ export function AppShell({ project, onBack, onChange }: Props) {
     }
     const surface = surfaceUnder(fill.start)
     const spec = getSpec(shape)
-    const cells = cellsFor(surface, { x: fill.start.x, z: fill.start.z }, fill.pointer, spec.size)
-    viewportRef.current?.setFillPreview({ cells, size: spec.size, y: surface.y })
-    setPreviewCount(cells.length === 0 ? null : cells.length)
+    const places = fill.wall
+      ? wallPlaces(fill.wall, surface, spec.size)
+      : cellsFor(surface, { x: fill.start.x, z: fill.start.z }, fill.pointer, spec.size).map(
+          (cell): Vec3 => [cell.x, surface.y + spec.size[1] / 2, cell.z],
+        )
+    viewportRef.current?.setFillPreview(places.length === 0 ? null : { places, size: spec.size })
+    setPreviewCount(places.length === 0 ? null : places.length)
   }
 
   const groundPick = ({ x, z }: { x: number; z: number }) => {

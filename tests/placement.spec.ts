@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test'
-import { cellFootprint, plateSurface, restingPosition, fillCells, topSurface } from '../src/placement'
+import {
+  cellFootprint,
+  columnCells,
+  fillCells,
+  plateSurface,
+  restingPosition,
+  topSurface,
+  type Box,
+} from '../src/placement'
 import type { Part } from '../src/types'
 
 /** A 4 x 4 x 20 plank, turned a quarter turn so it lies along X. */
@@ -115,6 +123,49 @@ test('A drag fills the rectangle its corners span, gap-free and flat', () => {
   })
   expect(around).toHaveLength(8)
   expect(around.some((cell) => cell.x === 2 && cell.z === -2)).toBe(false)
+})
+
+test('A drag up a wall stacks parts from the ground, skipping what is there', () => {
+  const plate = plateSurface()
+  const support: Box = { minX: 0, maxX: 4, minY: 0, maxY: 4, minZ: 0, maxZ: 4 }
+  const wall = {
+    support,
+    normal: [0, 0, 1] as [number, number, number],
+    at: { x: 2, z: 4 },
+    size: CUBE,
+    footprint: plate.footprint,
+  }
+
+  // Fourteen studs up is three parts tall, standing beside the face on the ground.
+  const column = columnCells({ ...wall, height: 14 })
+  expect(column).toEqual([
+    [2, 2, 6],
+    [2, 6, 6],
+    [2, 10, 6],
+  ])
+  for (let index = 1; index < column.length; index += 1) {
+    // Each part rests exactly on the one below it.
+    expect(column[index][1] - column[index - 1][1]).toBe(4)
+    expect(column[index][0]).toBe(column[0][0])
+    expect(column[index][2]).toBe(column[0][2])
+  }
+
+  // A climb shorter than one part still lays one, so a short drag builds.
+  expect(columnCells({ ...wall, height: 2 })).toEqual([[2, 2, 6]])
+
+  // A level already filled is left alone, and the column carries on above it.
+  const taken: Box[] = [{ minX: 0, maxX: 4, minY: 0, maxY: 4, minZ: 4, maxZ: 8 }]
+  expect(columnCells({ ...wall, height: 14, taken })).toEqual([
+    [2, 6, 6],
+    [2, 10, 6],
+  ])
+
+  // A face that looks along X puts the column beside it on that axis instead.
+  const sideways = columnCells({ ...wall, normal: [1, 0, 0], at: { x: 4, z: 2 }, height: 10 })
+  expect(sideways).toEqual([
+    [6, 2, 2],
+    [6, 6, 2],
+  ])
 })
 
 test('A filled rectangle stops at each surface edge instead of hanging off it', () => {

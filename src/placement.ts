@@ -144,3 +144,67 @@ export function fillCells(options: {
 export function restingPosition(cell: { x: number; z: number }, surface: Surface, size: Vec3): Vec3 {
   return [cell.x, surface.y + size[1] / 2, cell.z]
 }
+
+/** A box in three dimensions: the ground a part covers and the height it spans. */
+export type Box = Footprint & { minY: number; maxY: number }
+
+/** A part's box, with its rotation folded in the same way `partShadow` does. */
+export function partBox(part: Part): Box {
+  const body = partBody(part)
+  const half = partShadow(part.size, part.rotation)[1]
+  return { ...body.footprint, minY: body.bottom, maxY: body.bottom + half * 2 }
+}
+
+/** Two boxes share space; boxes that only touch faces do not. */
+export function boxesOverlap(a: Box, b: Box): boolean {
+  return overlaps(a, b) && a.minY < b.maxY - OVERLAP && a.maxY > b.minY + OVERLAP
+}
+
+/**
+ * Where a column against a face stands: the cell beside the face, on the
+ * ground, half a part out from it along the face's horizontal normal.
+ */
+export function wallCell(options: {
+  support: Box
+  normal: Vec3
+  at: { x: number; z: number }
+  size: Vec3
+  footprint: Footprint
+}): { x: number; z: number } {
+  const { support, normal, at, size, footprint } = options
+  const snapped = snapPlacement(at.x, at.z)
+  const acrossX = Math.abs(normal[0]) >= Math.abs(normal[2])
+  const beside = acrossX
+    ? { x: normal[0] > 0 ? support.maxX + size[0] / 2 : support.minX - size[0] / 2, z: snapped.z }
+    : { x: snapped.x, z: normal[2] > 0 ? support.maxZ + size[2] / 2 : support.minZ - size[2] / 2 }
+  return clampIntoFootprint(beside.x, beside.z, size, footprint)
+}
+
+/**
+ * The centres a drag up a wall lays: parts stacked from the ground, one per
+ * part height the finger climbed, all in the cell beside the face. A height
+ * that already holds a part is left alone and the column carries on above it.
+ */
+export function columnCells(options: {
+  support: Box
+  normal: Vec3
+  at: { x: number; z: number }
+  /** How high the finger is on the wall plane, in studs above the ground. */
+  height: number
+  size: Vec3
+  footprint: Footprint
+  taken?: ReadonlyArray<Box>
+}): Vec3[] {
+  const { size, height, taken = [] } = options
+  const cell = wallCell(options)
+  const rise = Math.max(size[1], 0.01)
+  const reach = Math.min(Math.max(1, Math.floor(height / rise + 1e-6)), MAX_RUN)
+  const places: Vec3[] = []
+  for (let level = 0; level < reach; level += 1) {
+    const y = size[1] / 2 + level * size[1]
+    const box: Box = { ...cellFootprint(cell, size), minY: y - size[1] / 2, maxY: y + size[1] / 2 }
+    if (taken.some((other) => boxesOverlap(box, other))) continue
+    places.push([cell.x, y, cell.z])
+  }
+  return places
+}

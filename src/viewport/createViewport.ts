@@ -12,11 +12,30 @@ export type PlaceHit =
   | { kind: 'ground'; x: number; z: number }
   | { kind: 'none' }
 
-/** A drag that fills the face it started on, from where it began to the pointer. */
-export type FillRun = { start: PlaceHit; pointer: { x: number; z: number } }
+/**
+ * A drag that climbs a vertical face: parts rise from the ground beside it
+ * instead of dropping to the ground in a flat row.
+ */
+export type WallRun = {
+  supportId: string
+  /** The face's outward normal, in world space. */
+  normal: Vec3
+  /** Where on the face the drag started. */
+  at: { x: number; z: number }
+  /** How high the pointer is on the wall plane, in studs above the ground. */
+  height: number
+}
 
-/** The cells a drag would lay, ready to be shown as ghosts before it lands. */
-export type FillPreview = { cells: Array<{ x: number; z: number }>; size: Vec3; y: number }
+/** A drag that fills the face it started on, from where it began to the pointer. */
+export type FillRun = {
+  start: PlaceHit
+  pointer: { x: number; z: number }
+  /** Set when the drag is climbing a face, so the fill rises. */
+  wall?: WallRun
+}
+
+/** The centres a drag would lay, ready to be shown as ghosts before it lands. */
+export type FillPreview = { places: Vec3[]; size: Vec3 }
 
 export type ViewportCallbacks = {
   /** `additive` is set when the tap should add to the selection. */
@@ -496,13 +515,19 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
 
   // ---------- placing on a surface ----------
 
-  /** What the pointer is over: the top face of a part, the ground, or nothing. */
-  const pickSurface = (clientX: number, clientY: number): PlaceHit => {
+  /** The first part under the pointer, with the normal of the face hit. */
+  const partHit = (clientX: number, clientY: number) => {
     aim(clientX, clientY)
     const hit = raycaster.intersectObjects([...partMeshes.values()], false)[0]
+    const normal = hit?.face?.normal.clone().transformDirection(hit.object.matrixWorld)
+    return { hit, normal }
+  }
+
+  /** What the pointer is over: the top face of a part, the ground, or nothing. */
+  const pickSurface = (clientX: number, clientY: number): PlaceHit => {
+    const { hit, normal } = partHit(clientX, clientY)
     if (hit) {
       const id: unknown = hit.object.userData.partId
-      const normal = hit.face?.normal.clone().transformDirection(hit.object.matrixWorld)
       // Only a level face takes a new part flush; any other face has nothing to
       // stand on, so the tap falls through to the ground under it, as taps did
       // before surfaces existed.
@@ -526,6 +551,33 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       return { kind: 'ground', x: point.x, z: point.z }
     }
     return { kind: 'none' }
+  }
+
+  /** `WallStart` is the face a drag could climb, with the height it was hit at. */
+  type WallStart = { supportId: string; normal: Vec3; at: { x: number; y: number; z: number } }
+
+  /** The vertical face under the pointer, when a drag could climb it. */
+  const pickWall = (clientX: number, clientY: number): WallStart | null => {
+    const { hit, normal } = partHit(clientX, clientY)
+    if (!hit || !normal || normal.y > 0.7) return null
+    const id: unknown = hit.object.userData.partId
+    if (typeof id !== 'string') return null
+    return {
+      supportId: id,
+      normal: [normal.x, normal.y, normal.z],
+      at: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
+    }
+  }
+
+  /** How high the pointer is on the plane of the face being climbed. */
+  const wallHeight = (clientX: number, clientY: number, wall: WallStart): number | null => {
+    aim(clientX, clientY)
+    const normal = new THREE.Vector3(wall.normal[0], wall.normal[1], wall.normal[2]).normalize()
+    const through = new THREE.Vector3(wall.at.x, wall.at.y, wall.at.z)
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, through)
+    const point = new THREE.Vector3()
+    if (!raycaster.ray.intersectPlane(plane, point)) return null
+    return point.y
   }
 
   /** Where the pointer meets the horizontal plane through `height`. */
@@ -572,20 +624,21 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       clearFillPreview()
       return
     }
-    while (previewGhosts.length > preview.cells.length) {
+    while (previewGhosts.length > preview.places.length) {
       const ghost = previewGhosts.pop()
       if (ghost) previewGroup.remove(ghost)
     }
-    while (previewGhosts.length < preview.cells.length) {
+    while (previewGhosts.length < preview.places.length) {
       const ghost = new THREE.Mesh(previewBox, previewSkin)
       ghost.add(new THREE.LineSegments(previewEdges, previewWire))
       previewGroup.add(ghost)
       previewGhosts.push(ghost)
     }
-    preview.cells.forEach((cell, index) => {
+    preview.places.forEach((_, index) => {
       const ghost = previewGhosts[index]
+      const place = preview.places[index]
       ghost.scale.set(preview.size[0], preview.size[1], preview.size[2])
-      ghost.position.set(cell.x, preview.y + preview.size[1] / 2, cell.z)
+      ghost.position.set(place[0], place[1], place[2])
     })
   }
 
@@ -593,13 +646,26 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   let placeStart: PlaceHit | null = null
   let placePointer: { x: number; z: number } | null = null
   let placeMoved = false
+  /** The face the drag started on, when it can climb one instead of the ground. */
+  let placeWall: WallStart | null = null
+  let placeHeight = 0
 
   const resetPlacement = () => {
     placePointers.clear()
     placeStart = null
     placePointer = null
     placeMoved = false
+    placeWall = null
+    placeHeight = 0
   }
+
+  /** The wall a live drag is climbing, in the shape the fill takes. */
+  const wallRun = (wall: WallStart, height: number): WallRun => ({
+    supportId: wall.supportId,
+    normal: wall.normal,
+    at: { x: wall.at.x, z: wall.at.z },
+    height,
+  })
 
   const onPlaceDown = (event: PointerEvent) => {
     if (!placing) return
@@ -612,20 +678,37 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     }
     placeStart = pickSurface(event.clientX, event.clientY)
     placePointer = placeStart.kind === 'none' ? null : { x: placeStart.x, z: placeStart.z }
+    // A tap on this face still drops to the ground on release; only a drag climbs it.
+    placeWall = pickWall(event.clientX, event.clientY)
+    placeHeight = placeWall ? placeWall.at.y : 0
     placeMoved = false
   }
 
   const onPlaceMove = (event: PointerEvent) => {
     if (!placing || !placeStart || placeStart.kind === 'none') return
     if (!placePointers.has(event.pointerId)) return
-    // The drag runs across the face it started on, whatever the finger is over.
-    const height = placeStart.kind === 'surface' ? placeStart.y : 0
-    const point = planePoint(event.clientX, event.clientY, height)
-    if (!point) return
-    placePointer = point
+    if (placeWall) {
+      // Climbing a face: the drag rises, it does not run across the ground.
+      const climbed = wallHeight(event.clientX, event.clientY, placeWall)
+      if (climbed === null) return
+      placeHeight = climbed
+      placePointer = { x: placeWall.at.x, z: placeWall.at.z }
+    } else {
+      // The drag runs across the face it started on, whatever the finger is over.
+      const height = placeStart.kind === 'surface' ? placeStart.y : 0
+      const point = planePoint(event.clientX, event.clientY, height)
+      if (!point) return
+      placePointer = point
+    }
     placeMoved = placeMoved || Math.hypot(event.clientX - startX, event.clientY - startY) > TAP_SLOP
     // The ghost area follows the finger, so a slip shows before it lands.
-    if (placeMoved) callbacks.onFillPreview({ start: placeStart, pointer: point })
+    if (placeMoved && placePointer) {
+      callbacks.onFillPreview({
+        start: placeStart,
+        pointer: placePointer,
+        wall: placeWall ? wallRun(placeWall, placeHeight) : undefined,
+      })
+    }
   }
 
   const onPlaceUp = (event: PointerEvent) => {
@@ -635,6 +718,8 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     const start = placeStart
     const pointer = placePointer
     const moved = placeMoved
+    const wall = placeWall
+    const height = placeHeight
     resetPlacement()
     callbacks.onFillPreview(null)
     if (!start || start.kind === 'none') return
@@ -642,7 +727,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       callbacks.onPlace(start)
       return
     }
-    callbacks.onFill({ start, pointer })
+    callbacks.onFill({ start, pointer, wall: wall ? wallRun(wall, height) : undefined })
   }
 
   const onPlaceCancel = (event: PointerEvent) => {
