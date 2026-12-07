@@ -181,30 +181,47 @@ export function wallCell(options: {
 }
 
 /**
- * The centres a drag up a wall lays: parts stacked from the ground, one per
- * part height the finger climbed, all in the cell beside the face. A height
- * that already holds a part is left alone and the column carries on above it.
+ * The centres a drag up a wall lays: parts stacked from the ground beside the
+ * face, one per part height the finger climbed. Sliding along the face widens
+ * it into a panel, one column per part width the finger travelled, so a wall
+ * grows sideways as well as upward. A cell that already holds a part is left
+ * alone and the panel fills in around it.
  */
-export function columnCells(options: {
+export function wallCells(options: {
   support: Box
   normal: Vec3
   at: { x: number; z: number }
   /** How high the finger is on the wall plane, in studs above the ground. */
   height: number
+  /** How far along the face the finger slid, in studs. */
+  across?: number
   size: Vec3
   footprint: Footprint
   taken?: ReadonlyArray<Box>
 }): Vec3[] {
-  const { size, height, taken = [] } = options
+  const { size, height, across = 0, footprint, taken = [] } = options
   const cell = wallCell(options)
+  // A face looking along X runs its width in Z, and the other way round.
+  const acrossX = Math.abs(options.normal[0]) >= Math.abs(options.normal[2])
+  const stride = Math.max(acrossX ? size[2] : size[0], 0.01)
+  const along = axisCells(acrossX ? cell.z : cell.x, across, stride, (value) =>
+    acrossX
+      ? clampIntoFootprint(cell.x, value, size, footprint).z
+      : clampIntoFootprint(value, cell.z, size, footprint).x,
+  )
   const rise = Math.max(size[1], 0.01)
-  const reach = Math.min(Math.max(1, Math.floor(height / rise + 1e-6)), MAX_RUN)
+  const levels = Math.min(Math.max(1, Math.floor(height / rise + 1e-6)), MAX_RUN)
+  // Whole columns only, so the cap never leaves a half-built edge.
+  const columns = Math.min(along.length, Math.max(1, Math.floor(MAX_RUN / levels)))
   const places: Vec3[] = []
-  for (let level = 0; level < reach; level += 1) {
-    const y = size[1] / 2 + level * size[1]
-    const box: Box = { ...cellFootprint(cell, size), minY: y - size[1] / 2, maxY: y + size[1] / 2 }
-    if (taken.some((other) => boxesOverlap(box, other))) continue
-    places.push([cell.x, y, cell.z])
+  for (const value of along.slice(0, columns)) {
+    const spot = acrossX ? { x: cell.x, z: value } : { x: value, z: cell.z }
+    for (let level = 0; level < levels; level += 1) {
+      const y = size[1] / 2 + level * size[1]
+      const box: Box = { ...cellFootprint(spot, size), minY: y - size[1] / 2, maxY: y + size[1] / 2 }
+      if (taken.some((other) => boxesOverlap(box, other))) continue
+      places.push([spot.x, y, spot.z])
+    }
   }
   return places
 }

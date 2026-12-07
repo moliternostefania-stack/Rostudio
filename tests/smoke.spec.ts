@@ -1139,3 +1139,44 @@ test('A drag up a side face raises a column instead of a row on the ground', asy
   expect(column.map((part) => part.position[1]).sort((a, b) => a - b)).toEqual([2, 6, 10])
   expect(new Set(parts.map((part) => `${part.position[0]}/${part.position[1]}/${part.position[2]}`)).size).toBe(5)
 })
+
+test('A drag along a face widens the column into a panel', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Baseplate/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  const box = await canvasBox(page)
+  // One block on the plate, so the +Z face is free to build against.
+  const ground = project([2, 0, 2], box)
+  await page.mouse.click(ground.x, ground.y)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(1)
+
+  // Climb the +Z face and slide along it: five studs sideways is a second
+  // column, ten studs up is two parts high, so the drag holds a 2 x 2 panel.
+  const from = project([2, 3, 4], box)
+  const to = project([7, 10, 4], box)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+
+  // Finger still down: the whole panel is ghosted and counted, widest not just tall.
+  await expect(page.locator('.fillcount')).toHaveText('4 parts')
+  expect((await savedParts(page)).length).toBe(1)
+  await page.mouse.up()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(5)
+
+  const parts = await savedParts(page)
+  const panel = parts.filter((part) => part.position[2] === 6)
+  // Two columns beside the face, each rising a part at a time from the ground.
+  expect([...new Set(panel.map((part) => part.position[0]))].sort((a, b) => a - b)).toEqual([2, 6])
+  expect([...new Set(panel.map((part) => part.position[1]))].sort((a, b) => a - b)).toEqual([2, 6])
+  expect(panel).toHaveLength(4)
+  expect(new Set(panel.map((part) => `${part.position[0]}/${part.position[1]}`)).size).toBe(4)
+  // Nothing is laid twice: the block the wall was built against is untouched.
+  expect(new Set(parts.map((part) => `${part.position[0]}/${part.position[1]}/${part.position[2]}`)).size).toBe(5)
+})

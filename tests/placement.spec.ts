@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
 import {
   cellFootprint,
-  columnCells,
   fillCells,
   plateSurface,
   restingPosition,
   topSurface,
+  wallCells,
   type Box,
 } from '../src/placement'
 import type { Part } from '../src/types'
@@ -137,7 +137,7 @@ test('A drag up a wall stacks parts from the ground, skipping what is there', ()
   }
 
   // Fourteen studs up is three parts tall, standing beside the face on the ground.
-  const column = columnCells({ ...wall, height: 14 })
+  const column = wallCells({ ...wall, height: 14 })
   expect(column).toEqual([
     [2, 2, 6],
     [2, 6, 6],
@@ -151,20 +151,72 @@ test('A drag up a wall stacks parts from the ground, skipping what is there', ()
   }
 
   // A climb shorter than one part still lays one, so a short drag builds.
-  expect(columnCells({ ...wall, height: 2 })).toEqual([[2, 2, 6]])
+  expect(wallCells({ ...wall, height: 2 })).toEqual([[2, 2, 6]])
 
   // A level already filled is left alone, and the column carries on above it.
   const taken: Box[] = [{ minX: 0, maxX: 4, minY: 0, maxY: 4, minZ: 4, maxZ: 8 }]
-  expect(columnCells({ ...wall, height: 14, taken })).toEqual([
+  expect(wallCells({ ...wall, height: 14, taken })).toEqual([
     [2, 6, 6],
     [2, 10, 6],
   ])
 
   // A face that looks along X puts the column beside it on that axis instead.
-  const sideways = columnCells({ ...wall, normal: [1, 0, 0], at: { x: 4, z: 2 }, height: 10 })
+  const sideways = wallCells({ ...wall, normal: [1, 0, 0], at: { x: 4, z: 2 }, height: 10 })
   expect(sideways).toEqual([
     [6, 2, 2],
     [6, 6, 2],
+  ])
+})
+
+test('A drag along a face widens the column into a panel', () => {
+  const plate = plateSurface()
+  const support: Box = { minX: 0, maxX: 4, minY: 0, maxY: 4, minZ: 0, maxZ: 4 }
+  const wall = {
+    support,
+    normal: [0, 0, 1] as [number, number, number],
+    at: { x: 2, z: 4 },
+    size: CUBE,
+    footprint: plate.footprint,
+  }
+
+  // Five studs sideways is a second column, ten up is two parts high: a panel
+  // beside the face, not a single stack.
+  const panel = wallCells({ ...wall, across: 5, height: 10 })
+  expect(panel).toEqual([
+    [2, 2, 6],
+    [2, 6, 6],
+    [6, 2, 6],
+    [6, 6, 6],
+  ])
+  // Every column stands on the ground and its neighbours abut exactly.
+  for (const x of [2, 6]) {
+    const levels = panel.filter((place) => place[0] === x)
+    expect(levels.map((place) => place[1])).toEqual([2, 6])
+    expect(levels.every((place) => place[2] === 6)).toBe(true)
+  }
+  expect(panel[2][0] - panel[0][0]).toBe(4)
+
+  // A cell already filled is left alone and the rest of the panel fills in
+  // around it, so nothing is laid twice.
+  const taken: Box[] = [{ minX: 4, maxX: 8, minY: 0, maxY: 4, minZ: 4, maxZ: 8 }]
+  expect(wallCells({ ...wall, across: 5, height: 10, taken })).toEqual([
+    [2, 2, 6],
+    [2, 6, 6],
+    [6, 6, 6],
+  ])
+
+  // Sliding the other way widens on the other side of where the drag began.
+  expect(wallCells({ ...wall, across: -5, height: 4 })).toEqual([
+    [2, 2, 6],
+    [-2, 2, 6],
+  ])
+
+  // A face looking along X runs its width in Z, so the panel widens in Z.
+  expect(
+    wallCells({ ...wall, normal: [1, 0, 0], at: { x: 4, z: 2 }, across: 5, height: 4 }),
+  ).toEqual([
+    [6, 2, 2],
+    [6, 2, 6],
   ])
 })
 

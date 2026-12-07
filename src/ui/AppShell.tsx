@@ -19,7 +19,7 @@ import { TEMPLATE_LABEL } from '../templates'
 import type { Part, PartMaterial, PartShape, Project, Tool, Vec3 } from '../types'
 import { Viewport } from '../viewport/Viewport'
 import type { FillRun, PlaceHit, ViewportHandle, WallRun } from '../viewport/createViewport'
-import { columnCells, fillCells, partBody, partBox, plateSurface, topSurface, type Surface } from '../placement'
+import { fillCells, partBody, partBox, plateSurface, topSurface, wallCells, type Surface } from '../placement'
 import type { GizmoChange } from '../viewport/gizmo'
 import { Explorer } from './Explorer'
 import { InsertSheet } from './InsertSheet'
@@ -241,15 +241,16 @@ export function AppShell({ project, onBack, onChange }: Props) {
     placeParts(cells.map((cell): Vec3 => [cell.x, surface.y + spec.size[1] / 2, cell.z]))
   }
 
-  /** The column a wall drag would raise: the same cells the release lays. */
+  /** The column or panel a wall drag would raise: the same cells the release lays. */
   const wallPlaces = (wall: WallRun, surface: Surface, size: Vec3): Vec3[] => {
     const support = partsRef.current.find((part) => part.id === wall.supportId)
     if (!support) return []
-    return columnCells({
+    return wallCells({
       support: partBox(support),
       normal: wall.normal,
       at: wall.at,
       height: wall.height,
+      across: wall.across,
       size,
       footprint: surface.footprint,
       taken: partsRef.current.map(partBox),
