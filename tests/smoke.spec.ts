@@ -1180,3 +1180,43 @@ test('A drag along a face widens the column into a panel', async ({ page }) => {
   // Nothing is laid twice: the block the wall was built against is untouched.
   expect(new Set(parts.map((part) => `${part.position[0]}/${part.position[1]}/${part.position[2]}`)).size).toBe(5)
 })
+
+test('A sideways drag on a raised face floats the panel where the finger is', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Baseplate/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  const box = await canvasBox(page)
+  // Two blocks stacked, so the face is tall enough to touch well above the plate.
+  const ground = project([2, 0, 2], box)
+  await page.mouse.click(ground.x, ground.y)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(1)
+  const top = project([2, 4, 2], box)
+  await page.mouse.click(top.x, top.y)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+
+  // Sideways along the upper block's +Z face, six studs up and no climb at all.
+  const from = project([2, 6, 4], box)
+  const to = project([7, 6, 4], box)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+
+  // Finger still down: two ghosts at the touched level, nothing saved yet.
+  await expect(page.locator('.fillcount')).toHaveText('2 parts')
+  expect((await savedParts(page)).length).toBe(2)
+  await page.mouse.up()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(4)
+
+  // The release lays exactly the two ghosts the preview showed, six studs up
+  // beside the face, instead of a pair on the ground under it.
+  const panel = (await savedParts(page)).filter((part) => part.position[2] === 6)
+  expect(panel).toHaveLength(2)
+  expect(panel.map((part) => part.position[1]).sort((a, b) => a - b)).toEqual([6, 6])
+  expect(panel.map((part) => part.position[0]).sort((a, b) => a - b)).toEqual([2, 6])
+})

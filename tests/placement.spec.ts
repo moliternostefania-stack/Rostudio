@@ -220,6 +220,65 @@ test('A drag along a face widens the column into a panel', () => {
   ])
 })
 
+test('A drag started at height builds the panel where the face was touched', () => {
+  const plate = plateSurface()
+  const support: Box = { minX: 0, maxX: 4, minY: 0, maxY: 4, minZ: 0, maxZ: 4 }
+  const wall = {
+    support,
+    normal: [0, 0, 1] as [number, number, number],
+    at: { x: 2, z: 4 },
+    size: CUBE,
+    footprint: plate.footprint,
+  }
+
+  // A sideways drag on the face six studs up lays its parts at that level,
+  // floating beside the face instead of dropping to the ground.
+  const floating = wallCells({ ...wall, start: 6, height: 6, across: 5 })
+  expect(floating).toEqual([
+    [2, 6, 6],
+    [6, 6, 6],
+  ])
+  for (const place of floating) expect(place[1]).toBe(6)
+
+  // Climbing from there stacks the new levels above the touch, still floating.
+  expect(wallCells({ ...wall, start: 6, height: 14, across: 0 })).toEqual([
+    [2, 6, 6],
+    [2, 10, 6],
+  ])
+
+  // A cell already filled inside the floating panel is skipped, not duplicated.
+  const taken: Box[] = [{ minX: 4, maxX: 8, minY: 4, maxY: 8, minZ: 4, maxZ: 8 }]
+  expect(wallCells({ ...wall, start: 6, height: 6, across: 5, taken })).toEqual([[2, 6, 6]])
+})
+
+test('A downward drag lays levels below where it began, down to the ground', () => {
+  const plate = plateSurface()
+  const support: Box = { minX: 0, maxX: 4, minY: 0, maxY: 4, minZ: 0, maxZ: 4 }
+  const wall = {
+    support,
+    normal: [0, 0, 1] as [number, number, number],
+    at: { x: 2, z: 4 },
+    size: CUBE,
+    footprint: plate.footprint,
+  }
+
+  // From the second level down to the ground: every level the finger passed.
+  expect(wallCells({ ...wall, start: 10, height: 0 })).toEqual([
+    [2, 2, 6],
+    [2, 6, 6],
+    [2, 10, 6],
+  ])
+
+  // Stopping halfway down lays only what the finger passed, never below ground.
+  expect(wallCells({ ...wall, start: 10, height: 3 })).toEqual([
+    [2, 6, 6],
+    [2, 10, 6],
+  ])
+
+  // A drag that ends at or above where it began never lays below the start.
+  expect(wallCells({ ...wall, start: 10, height: 11 })).toEqual([[2, 10, 6]])
+})
+
 test('A filled rectangle stops at each surface edge instead of hanging off it', () => {
   // A shelf 20 wide and 8 deep: four parts across and two deep, and no more.
   const shelf = { minX: -10, maxX: 10, minZ: -8, maxZ: 0 }

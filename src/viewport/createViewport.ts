@@ -24,6 +24,8 @@ export type WallRun = {
   at: { x: number; z: number }
   /** How high the pointer is on the wall plane, in studs above the ground. */
   height: number
+  /** How high the drag touched the face, so the wall floats where it began. */
+  start: number
   /** How far along the face the pointer slid, in studs. */
   across: number
 }
@@ -680,6 +682,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     normal: wall.normal,
     at: { x: wall.at.x, z: wall.at.z },
     height,
+    start: wall.at.y,
     across,
   })
 

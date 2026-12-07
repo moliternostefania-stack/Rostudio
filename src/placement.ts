@@ -181,11 +181,12 @@ export function wallCell(options: {
 }
 
 /**
- * The centres a drag up a wall lays: parts stacked from the ground beside the
- * face, one per part height the finger climbed. Sliding along the face widens
- * it into a panel, one column per part width the finger travelled, so a wall
- * grows sideways as well as upward. A cell that already holds a part is left
- * alone and the panel fills in around it.
+ * The centres a wall drag lays beside the face: the level it was touched on,
+ * one more per part height the finger climbed, and the levels below it when
+ * the finger descends -- down to the ground, never under it. Sliding along the
+ * face widens it into a panel, one column per part width the finger travelled,
+ * so a wall can be built where it is pointed at, floating or not. A cell that
+ * already holds a part is left alone and the panel fills in around it.
  */
 export function wallCells(options: {
   support: Box
@@ -193,6 +194,8 @@ export function wallCells(options: {
   at: { x: number; z: number }
   /** How high the finger is on the wall plane, in studs above the ground. */
   height: number
+  /** How high on the face the drag began; 0 for a drag from the ground. */
+  start?: number
   /** How far along the face the finger slid, in studs. */
   across?: number
   size: Vec3
@@ -210,13 +213,22 @@ export function wallCells(options: {
       : clampIntoFootprint(value, cell.z, size, footprint).x,
   )
   const rise = Math.max(size[1], 0.01)
-  const levels = Math.min(Math.max(1, Math.floor(height / rise + 1e-6)), MAX_RUN)
+  // Levels are counted from the ground, and a drag can be touched on any of
+  // them, so a wall floats where the finger is instead of dropping to the plate.
+  const touched = Math.max(0, Math.floor((options.start ?? 0) / rise + 1e-6))
+  // Climbing adds the levels the finger passed beyond the one it touched, and
+  // keeps that one; descending fills the levels below it, never under ground.
+  const climbing = height >= (options.start ?? 0)
+  const bottom = climbing ? touched : Math.min(touched, Math.ceil(height / rise - 1e-6))
+  const top = climbing ? Math.max(touched, Math.floor(height / rise + 1e-6) - 1) : touched
+  const levels = Math.min(top - bottom + 1, MAX_RUN)
   // Whole columns only, so the cap never leaves a half-built edge.
   const columns = Math.min(along.length, Math.max(1, Math.floor(MAX_RUN / levels)))
   const places: Vec3[] = []
   for (const value of along.slice(0, columns)) {
     const spot = acrossX ? { x: cell.x, z: value } : { x: value, z: cell.z }
-    for (let level = 0; level < levels; level += 1) {
+    for (let step = 0; step < levels; step += 1) {
+      const level = bottom + step
       const y = size[1] / 2 + level * size[1]
       const box: Box = { ...cellFootprint(spot, size), minY: y - size[1] / 2, maxY: y + size[1] / 2 }
       if (taken.some((other) => boxesOverlap(box, other))) continue

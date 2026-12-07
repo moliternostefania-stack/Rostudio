@@ -241,7 +241,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     placeParts(cells.map((cell): Vec3 => [cell.x, surface.y + spec.size[1] / 2, cell.z]))
   }
 
-  /** The column or panel a wall drag would raise: the same cells the release lays. */
+  /** The panel a wall drag would lay: the same cells the release lays. */
   const wallPlaces = (wall: WallRun, surface: Surface, size: Vec3): Vec3[] => {
     const support = partsRef.current.find((part) => part.id === wall.supportId)
     if (!support) return []
@@ -250,6 +250,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
       normal: wall.normal,
       at: wall.at,
       height: wall.height,
+      start: wall.start,
       across: wall.across,
       size,
       footprint: surface.footprint,
