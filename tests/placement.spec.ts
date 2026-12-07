@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { plateSurface, restingPosition, runCells, topSurface } from '../src/placement'
+import { cellFootprint, plateSurface, restingPosition, runCells, topSurface } from '../src/placement'
 import type { Part } from '../src/types'
 
 /** A 4 x 4 x 20 plank, turned a quarter turn so it lies along X. */
@@ -58,4 +58,31 @@ test('A drag lays flush neighbours and stops where the surface ends', () => {
     expect(Math.abs(cell.x) + CUBE[0] / 2).toBeLessThanOrEqual(10)
     expect(Math.abs(cell.z) + CUBE[2] / 2).toBeLessThanOrEqual(2)
   }
+})
+
+test('A run steps over parts already standing on the surface', () => {
+  const plate = plateSurface()
+  const standing = [cellFootprint({ x: 2, z: 2 }, CUBE)]
+
+  const run = runCells({
+    first: { x: -6, z: 0 },
+    pointer: { x: 6, z: 0 },
+    size: CUBE,
+    footprint: plate.footprint,
+    taken: standing,
+  })
+  // The occupied cell is left as it is; the run keeps going past it.
+  expect(run.map((cell) => cell.x)).toEqual([-6, -2, 6])
+  expect(run.every((cell) => cell.z === 2)).toBe(true)
+
+  // A tap onto a cell that already holds a part lays nothing at all.
+  expect(
+    runCells({ first: { x: 2, z: 2 }, pointer: { x: 2, z: 2 }, size: CUBE, footprint: plate.footprint, taken: standing }),
+  ).toEqual([])
+
+  // A part that merely shares an edge is not in the way.
+  const beside = [cellFootprint({ x: 10, z: 2 }, CUBE)]
+  expect(
+    runCells({ first: { x: 2, z: 2 }, pointer: { x: 2, z: 2 }, size: CUBE, footprint: plate.footprint, taken: beside }),
+  ).toEqual([{ x: 2, z: 2 }])
 })

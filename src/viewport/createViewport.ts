@@ -496,7 +496,9 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     if (hit) {
       const id: unknown = hit.object.userData.partId
       const normal = hit.face?.normal.clone().transformDirection(hit.object.matrixWorld)
-      // Only a top face takes a new part; a side face has nothing to stand on.
+      // Only a level face takes a new part flush; any other face has nothing to
+      // stand on, so the tap falls through to the ground under it, as taps did
+      // before surfaces existed.
       if (typeof id === 'string' && normal && normal.y > 0.7) {
         const part = partsById.get(id)
         if (part) {
@@ -509,7 +511,6 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
           }
         }
       }
-      return { kind: 'none' }
     }
     const plateHit = plate ? raycaster.intersectObject(plate, false)[0] : undefined
     if (plateHit) return { kind: 'ground', x: plateHit.point.x, z: plateHit.point.z }

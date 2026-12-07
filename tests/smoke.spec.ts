@@ -110,6 +110,30 @@ function project(world: Vec3Tuple, box: { x: number; y: number; w: number; h: nu
   }
 }
 
+/** Where the ray through a page point meets the ground, as the app sees it. */
+function groundUnder(
+  point: { x: number; y: number },
+  box: { x: number; y: number; w: number; h: number },
+) {
+  const forward = normalize(sub([0, 0, 0], CAMERA))
+  const right = normalize(cross(forward, [0, 1, 0]))
+  const up = cross(right, forward)
+  const tan = Math.tan((FOV * Math.PI) / 360)
+  const aspect = box.w / box.h
+  const nx = ((point.x - box.x) / box.w - 0.5) * 2
+  const ny = (0.5 - (point.y - box.y) / box.h) * 2
+  const direction = normalize([
+    forward[0] + right[0] * nx * tan * aspect + up[0] * ny * tan,
+    forward[1] + right[1] * nx * tan * aspect + up[1] * ny * tan,
+    forward[2] + right[2] * nx * tan * aspect + up[2] * ny * tan,
+  ])
+  const travel = -CAMERA[1] / direction[1]
+  return { x: CAMERA[0] + direction[0] * travel, z: CAMERA[2] + direction[2] * travel }
+}
+
+/** The centre of the 4-stud cell the app snaps a coordinate to. */
+const snapCell = (value: number) => Math.floor(value / 4) * 4 + 2
+
 /** Studs per screen pixel where the part sits, which sets the handle size. */
 function worldPerPixel(centre: Vec3Tuple, box: { h: number }) {
   const distance = Math.hypot(centre[0] - CAMERA[0], centre[1] - CAMERA[1], centre[2] - CAMERA[2])
@@ -935,4 +959,70 @@ test('A drag across the plate lays a gap-free run of parts', async ({ page }) =>
   for (let index = 1; index < xs.length; index += 1) {
     expect(Math.abs(xs[index] - xs[index - 1] - 4)).toBeLessThan(1e-6)
   }
+})
+
+test('A drag over a part already on the plate keeps one flat row', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Baseplate/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  const box = await canvasBox(page)
+  // One part already standing where the row is about to pass.
+  const seat = project([2, 0, 0], box)
+  await page.mouse.click(seat.x, seat.y)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(1)
+
+  // Drag the row through it: it must step over that part, not duplicate it.
+  const from = project([-6, 0, 0], box)
+  const to = project([6, 0, 0], box)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+  await page.mouse.up()
+
+  await expect.poll(async () => (await savedParts(page)).length).toBe(4)
+  const parts = await savedParts(page)
+  const xs = parts.map((part) => part.position[0]).sort((a, b) => a - b)
+  expect(xs).toEqual([-6, -2, 2, 6])
+  for (const part of parts) {
+    // Flat: every part, the one that was already there included, stays on the
+    // plate; nothing got stacked into a tower.
+    expect(part.position[1]).toBe(2)
+    expect(part.position[2]).toBe(parts[0].position[2])
+  }
+  // No cell holds two parts, so the existing one is untouched and unoverlapped.
+  expect(new Set(parts.map((part) => `${part.position[0]}/${part.position[2]}`)).size).toBe(4)
+  for (let index = 1; index < xs.length; index += 1) {
+    expect(Math.abs(xs[index] - xs[index - 1] - 4)).toBeLessThan(1e-6)
+  }
+})
+
+test('A tap on a side face still places on the ground beneath it', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await selectBlockOne(page)
+  // Pin the block to a known cell so its side face is where projection says.
+  await openPanel(page, 'Properties')
+  await page.locator('.prop-input').nth(0).fill('0')
+  await page.locator('.prop-input').nth(2).fill('0')
+  await closePanel(page)
+  const box = await canvasBox(page)
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  // The centre of its +Z side face: a face you cannot stand a part on.
+  const tap = project([-1, 2, 2], box)
+  await page.mouse.click(tap.x, tap.y)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+  const [, placed] = await savedParts(page)
+  // As before surfaces existed, the tap drops the part on the plate under that
+  // face rather than stacking it on the block.
+  expect(placed.position[1]).toBe(2)
+  const ground = groundUnder(tap, box)
+  expect(placed.position[0]).toBe(snapCell(ground.x))
+  expect(placed.position[2]).toBe(snapCell(ground.z))
 })

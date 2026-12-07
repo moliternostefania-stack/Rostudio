@@ -11,14 +11,14 @@ export type Surface = { y: number; footprint: Footprint }
 export const MAX_RUN = 64
 
 /**
- * The top face of a part and the ground it covers, with its rotation folded in
- * through `partShadow`: a turned plank's top face is not where the unturned
- * size says it is.
+ * The ground a part covers and the height of its underside, with its rotation
+ * folded in through `partShadow`: a turned plank does not cover the box its
+ * unturned size suggests.
  */
-export function topSurface(part: Part): Surface {
+export function partBody(part: Part): { footprint: Footprint; bottom: number } {
   const shadow = partShadow(part.size, part.rotation)
   return {
-    y: part.position[1] + shadow[1],
+    bottom: part.position[1] - shadow[1],
     footprint: {
       minX: part.position[0] - shadow[0],
       maxX: part.position[0] + shadow[0],
@@ -26,6 +26,11 @@ export function topSurface(part: Part): Surface {
       maxZ: part.position[2] + shadow[2],
     },
   }
+}
+
+/** The top face of a part and the ground it covers. */
+export function topSurface(part: Part): Surface {
+  return { y: part.position[1] + partShadow(part.size, part.rotation)[1], footprint: partBody(part).footprint }
 }
 
 /** The baseplate: flat, and as wide as the plate. */
@@ -55,17 +60,41 @@ export function clampIntoFootprint(
   }
 }
 
+/** The ground a part of `size` centred on `cell` covers. */
+export function cellFootprint(cell: { x: number; z: number }, size: Vec3): Footprint {
+  return {
+    minX: cell.x - size[0] / 2,
+    maxX: cell.x + size[0] / 2,
+    minZ: cell.z - size[2] / 2,
+    maxZ: cell.z + size[2] / 2,
+  }
+}
+
+/** A shared edge is not an overlap; shared ground is. */
+const OVERLAP = 1e-6
+
+export function overlaps(a: Footprint, b: Footprint): boolean {
+  return (
+    a.minX < b.maxX - OVERLAP &&
+    a.maxX > b.minX + OVERLAP &&
+    a.minZ < b.maxZ - OVERLAP &&
+    a.maxZ > b.minZ + OVERLAP
+  )
+}
+
 /**
  * The cells a tap or drag lays on a surface: the snapped cell it started on,
  * then one part per step along the way the finger travelled. Each part abuts
  * its neighbour exactly, and the run stops where the next one would no longer
- * fit on the surface.
+ * fit on the surface. Cells in `taken` -- parts already standing on that same
+ * face -- are left alone, so a run crossing them stays one flat row.
  */
 export function runCells(options: {
   first: { x: number; z: number }
   pointer: { x: number; z: number }
   size: Vec3
   footprint: Footprint
+  taken?: ReadonlyArray<Footprint>
 }): Array<{ x: number; z: number }> {
   const { first, pointer, size, footprint } = options
   const snapped = snapPlacement(first.x, first.z)
@@ -87,7 +116,14 @@ export function runCells(options: {
     if (Math.abs(fitted.x - next.x) > 1e-6 || Math.abs(fitted.z - next.z) > 1e-6) break
     cells.push(next)
   }
-  return cells
+  const taken = options.taken ?? []
+  if (taken.length === 0) return cells
+  // A cell that already holds a part on this face is filled: lay nothing there
+  // rather than a duplicate on top of it, and keep going past it.
+  return cells.filter((cell) => {
+    const box = cellFootprint(cell, size)
+    return !taken.some((other) => overlaps(box, other))
+  })
 }
 
 /** Where a part of `size` sits on a cell so its bottom touches the face. */

@@ -19,7 +19,7 @@ import { TEMPLATE_LABEL } from '../templates'
 import type { Part, PartMaterial, PartShape, Project, Tool, Vec3 } from '../types'
 import { Viewport } from '../viewport/Viewport'
 import type { FillRun, PlaceHit, ViewportHandle } from '../viewport/createViewport'
-import { plateSurface, restingPosition, runCells, topSurface, type Surface } from '../placement'
+import { partBody, plateSurface, restingPosition, runCells, topSurface, type Surface } from '../placement'
 import type { GizmoChange } from '../viewport/gizmo'
 import { Explorer } from './Explorer'
 import { InsertSheet } from './InsertSheet'
@@ -206,7 +206,13 @@ export function AppShell({ project, onBack, onChange }: Props) {
     const shape = insertShape
     if (!shape) return
     const spec = getSpec(shape)
-    const cells = runCells({ first, pointer, size: spec.size, footprint: surface.footprint })
+    // Parts already standing on this face are part of the row: the run steps
+    // over them instead of laying a duplicate on top of them.
+    const taken = partsRef.current
+      .map(partBody)
+      .filter((body) => Math.abs(body.bottom - surface.y) < 1e-6)
+      .map((body) => body.footprint)
+    const cells = runCells({ first, pointer, size: spec.size, footprint: surface.footprint, taken })
     if (cells.length === 0) return
     const existing = partsRef.current
     const created: Part[] = []
