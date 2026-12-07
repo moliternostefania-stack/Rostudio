@@ -15,6 +15,9 @@ export type PlaceHit =
 /** A drag that fills the face it started on, from where it began to the pointer. */
 export type FillRun = { start: PlaceHit; pointer: { x: number; z: number } }
 
+/** The cells a drag would lay, ready to be shown as ghosts before it lands. */
+export type FillPreview = { cells: Array<{ x: number; z: number }>; size: Vec3; y: number }
+
 export type ViewportCallbacks = {
   /** `additive` is set when the tap should add to the selection. */
   onSelect: (id: string | null, additive: boolean) => void
@@ -23,6 +26,8 @@ export type ViewportCallbacks = {
   onPlace: (hit: PlaceHit) => void
   /** A drag with a shape in hand: fill the area from here to there. */
   onFill: (fill: FillRun) => void
+  /** The drag moved: the area it would fill now, or null once it ends. */
+  onFillPreview: (fill: FillRun | null) => void
   /** A drag handle was grabbed; the tool captures the part from here. */
   onGizmoStart: () => void
   onGizmoDrag: (change: GizmoChange) => void
@@ -54,6 +59,8 @@ export type ViewportHandle = {
   setMoving: (moving: boolean) => void
   setTool: (tool: Tool) => void
   setMulti: (multi: boolean) => void
+  /** Ghosts the cells a drag would lay; null takes them away. */
+  setFillPreview: (preview: FillPreview | null) => void
   /** Points the camera at these parts and backs off until they fit. */
   focus: (ids: string[]) => void
   setView: (view: CameraView) => void
@@ -534,6 +541,54 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     return { x: point.x, z: point.z }
   }
 
+  // ---------- what a drag would lay ----------
+
+  /**
+   * Ghost parts under a drag, so a rectangle that slipped across an extra row
+   * or ran off the surface is visible while the finger is still down.
+   */
+  const previewGroup = new THREE.Group()
+  previewGroup.renderOrder = 3
+  scene.add(previewGroup)
+  const previewBox = new THREE.BoxGeometry(1, 1, 1)
+  const previewSkin = new THREE.MeshBasicMaterial({
+    color: SELECTION,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+  })
+  // Each ghost carries its own outline, so the cells stay countable at a glance.
+  const previewEdges = new THREE.EdgesGeometry(previewBox)
+  const previewWire = new THREE.LineBasicMaterial({ color: SELECTION, transparent: true, opacity: 0.9 })
+  const previewGhosts: THREE.Mesh[] = []
+
+  const clearFillPreview = () => {
+    for (const ghost of previewGhosts) previewGroup.remove(ghost)
+    previewGhosts.length = 0
+  }
+
+  const setFillPreview = (preview: FillPreview | null) => {
+    if (!preview) {
+      clearFillPreview()
+      return
+    }
+    while (previewGhosts.length > preview.cells.length) {
+      const ghost = previewGhosts.pop()
+      if (ghost) previewGroup.remove(ghost)
+    }
+    while (previewGhosts.length < preview.cells.length) {
+      const ghost = new THREE.Mesh(previewBox, previewSkin)
+      ghost.add(new THREE.LineSegments(previewEdges, previewWire))
+      previewGroup.add(ghost)
+      previewGhosts.push(ghost)
+    }
+    preview.cells.forEach((cell, index) => {
+      const ghost = previewGhosts[index]
+      ghost.scale.set(preview.size[0], preview.size[1], preview.size[2])
+      ghost.position.set(cell.x, preview.y + preview.size[1] / 2, cell.z)
+    })
+  }
+
   const placePointers = new Set<number>()
   let placeStart: PlaceHit | null = null
   let placePointer: { x: number; z: number } | null = null
@@ -569,6 +624,8 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     if (!point) return
     placePointer = point
     placeMoved = placeMoved || Math.hypot(event.clientX - startX, event.clientY - startY) > TAP_SLOP
+    // The ghost area follows the finger, so a slip shows before it lands.
+    if (placeMoved) callbacks.onFillPreview({ start: placeStart, pointer: point })
   }
 
   const onPlaceUp = (event: PointerEvent) => {
@@ -579,6 +636,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     const pointer = placePointer
     const moved = placeMoved
     resetPlacement()
+    callbacks.onFillPreview(null)
     if (!start || start.kind === 'none') return
     if (!moved || !pointer) {
       callbacks.onPlace(start)
@@ -589,7 +647,9 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
 
   const onPlaceCancel = (event: PointerEvent) => {
     placePointers.delete(event.pointerId)
-    if (placePointers.size === 0) resetPlacement()
+    if (placePointers.size > 0) return
+    resetPlacement()
+    callbacks.onFillPreview(null)
   }
 
   const dom = renderer.domElement
@@ -706,12 +766,18 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     setPlacing(next) {
       placing = next
       controls.enableRotate = !next
-      if (!next) resetPlacement()
+      if (!next) {
+        resetPlacement()
+        clearFillPreview()
+      }
       dom.style.cursor = next ? 'crosshair' : moving ? 'move' : ''
     },
     setMoving(next) {
       moving = next
       dom.style.cursor = next ? 'move' : placing ? 'crosshair' : ''
+    },
+    setFillPreview(preview) {
+      setFillPreview(preview)
     },
     dispose() {
       renderer.setAnimationLoop(null)
@@ -730,6 +796,11 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       controls.dispose()
       environment.dispose()
       clearOutlines()
+      clearFillPreview()
+      previewBox.dispose()
+      previewEdges.dispose()
+      previewSkin.dispose()
+      previewWire.dispose()
       gizmo.dispose()
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh

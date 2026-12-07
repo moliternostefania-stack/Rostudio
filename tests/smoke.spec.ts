@@ -1067,3 +1067,33 @@ test('A drag across the plate fills a rectangle of parts', async ({ page }) => {
     expect(Math.abs(zs[index] - zs[index - 1] - 4)).toBeLessThan(1e-6)
   }
 })
+
+test('A drag previews the area it will fill before the finger lifts', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Baseplate/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  const box = await canvasBox(page)
+  const from = project([-6, 0, -6], box)
+  const to = project([8, 0, 4], box)
+  const badge = page.locator('.fillcount')
+  await expect(badge).toHaveCount(0)
+
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+
+  // Finger still down: the area is counted on screen, and nothing has landed.
+  await expect(badge).toHaveText('12 parts')
+  expect((await savedParts(page)).length).toBe(0)
+
+  // What the preview promised is what the release lays, and the count goes away.
+  await page.mouse.up()
+  await expect(badge).toHaveCount(0)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(12)
+})

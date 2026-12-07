@@ -59,6 +59,8 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const [publishOpen, setPublishOpen] = useState(false)
   const [multi, setMulti] = useState(false)
   const [clipboardCount, setClipboardCount] = useState(0)
+  /** How many parts a live drag would lay; null while no drag is running. */
+  const [previewCount, setPreviewCount] = useState<number | null>(null)
 
   const clipboard = useRef<Part[]>([])
   const pasteRound = useRef(0)
@@ -198,6 +200,21 @@ export function AppShell({ project, onBack, onChange }: Props) {
   }
 
   /** Lays the parts a tap or drag asks for on the face it started on. */
+  /** Parts already standing on this face, which a fill steps over. */
+  const standingOn = (surface: Surface) =>
+    partsRef.current
+      .map(partBody)
+      .filter((body) => Math.abs(body.bottom - surface.y) < 1e-6)
+      .map((body) => body.footprint)
+
+  /** The cells a tap or drag would lay: the same for the ghosts and for the fill. */
+  const cellsFor = (
+    surface: Surface,
+    first: { x: number; z: number },
+    pointer: { x: number; z: number },
+    size: Vec3,
+  ) => fillCells({ first, pointer, size, footprint: surface.footprint, taken: standingOn(surface) })
+
   const layParts = (
     surface: Surface,
     first: { x: number; z: number },
@@ -206,13 +223,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     const shape = insertShape
     if (!shape) return
     const spec = getSpec(shape)
-    // Parts already standing on this face are part of the fill: the rectangle
-    // steps over them instead of laying a duplicate on them.
-    const taken = partsRef.current
-      .map(partBody)
-      .filter((body) => Math.abs(body.bottom - surface.y) < 1e-6)
-      .map((body) => body.footprint)
-    const cells = fillCells({ first, pointer, size: spec.size, footprint: surface.footprint, taken })
+    const cells = cellsFor(surface, first, pointer, spec.size)
     if (cells.length === 0) return
     const existing = partsRef.current
     const created: Part[] = []
@@ -241,6 +252,24 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const fillAcross = (fill: FillRun) => {
     if (!insertShape || fill.start.kind === 'none') return
     layParts(surfaceUnder(fill.start), { x: fill.start.x, z: fill.start.z }, fill.pointer)
+  }
+
+  /**
+   * Ghosts the parts a drag has in hand, so the rectangle and its count are
+   * visible while the finger is still down and a slip can be corrected.
+   */
+  const previewFill = (fill: FillRun | null) => {
+    const shape = insertShape
+    if (!fill || !shape || fill.start.kind === 'none') {
+      viewportRef.current?.setFillPreview(null)
+      setPreviewCount(null)
+      return
+    }
+    const surface = surfaceUnder(fill.start)
+    const spec = getSpec(shape)
+    const cells = cellsFor(surface, { x: fill.start.x, z: fill.start.z }, fill.pointer, spec.size)
+    viewportRef.current?.setFillPreview({ cells, size: spec.size, y: surface.y })
+    setPreviewCount(cells.length === 0 ? null : cells.length)
   }
 
   const groundPick = ({ x, z }: { x: number; z: number }) => {
@@ -363,10 +392,16 @@ export function AppShell({ project, onBack, onChange }: Props) {
           onGroundPick={groundPick}
           onPlace={placeAt}
           onFill={fillAcross}
+          onFillPreview={previewFill}
           onGizmoStart={beginGizmo}
           onGizmoDrag={dragGizmo}
           onGizmoEnd={endGizmo}
         />
+        {insertShape && previewCount !== null ? (
+          <p className="fillcount" role="status">
+            {previewCount === 1 ? '1 part' : `${previewCount} parts`}
+          </p>
+        ) : null}
         <ToolRail
           tool={tool}
           multi={multi}

@@ -235,6 +235,26 @@ button {
   z-index: 2;
 }
 
+/* How many parts a drag would lay, just above the hint while the finger is down. */
+.fillcount {
+  position: absolute;
+  left: 50%;
+  bottom: calc(50px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: rgba(20, 22, 26, 0.86);
+  backdrop-filter: blur(8px);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}
+
 .scrim {
   position: absolute;
   inset: 0;

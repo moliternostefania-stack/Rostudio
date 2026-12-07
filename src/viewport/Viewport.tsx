@@ -17,6 +17,7 @@ type Props = {
   onGroundPick: (point: { x: number; z: number }) => void
   onPlace: (hit: PlaceHit) => void
   onFill: (fill: FillRun) => void
+  onFillPreview: (fill: FillRun | null) => void
   onGizmoStart: () => void
   onGizmoDrag: (change: GizmoChange) => void
   onGizmoEnd: () => void
@@ -35,15 +36,34 @@ export function Viewport({
   onGroundPick,
   onPlace,
   onFill,
+  onFillPreview,
   onGizmoStart,
   onGizmoDrag,
   onGizmoEnd,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null)
-  const callbacksRef = useRef({ onSelect, onGroundPick, onPlace, onFill, onGizmoStart, onGizmoDrag, onGizmoEnd })
+  const callbacksRef = useRef({
+    onSelect,
+    onGroundPick,
+    onPlace,
+    onFill,
+    onFillPreview,
+    onGizmoStart,
+    onGizmoDrag,
+    onGizmoEnd,
+  })
   const latestRef = useRef({ parts, selectedIds, placing, moving, tool, multi })
 
-  callbacksRef.current = { onSelect, onGroundPick, onPlace, onFill, onGizmoStart, onGizmoDrag, onGizmoEnd }
+  callbacksRef.current = {
+    onSelect,
+    onGroundPick,
+    onPlace,
+    onFill,
+    onFillPreview,
+    onGizmoStart,
+    onGizmoDrag,
+    onGizmoEnd,
+  }
   latestRef.current = { parts, selectedIds, placing, moving, tool, multi }
 
   useEffect(() => {
@@ -62,6 +82,7 @@ export function Viewport({
         onGroundPick: (point) => callbacksRef.current.onGroundPick(point),
         onPlace: (hit) => callbacksRef.current.onPlace(hit),
         onFill: (fill) => callbacksRef.current.onFill(fill),
+        onFillPreview: (fill) => callbacksRef.current.onFillPreview(fill),
         onGizmoStart: () => callbacksRef.current.onGizmoStart(),
         onGizmoDrag: (change) => callbacksRef.current.onGizmoDrag(change),
         onGizmoEnd: () => callbacksRef.current.onGizmoEnd(),
