@@ -1026,3 +1026,44 @@ test('A tap on a side face still places on the ground beneath it', async ({ page
   expect(placed.position[0]).toBe(snapCell(ground.x))
   expect(placed.position[2]).toBe(snapCell(ground.z))
 })
+
+test('A drag across the plate fills a rectangle of parts', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Baseplate/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  const box = await canvasBox(page)
+  // Corner to corner, half a part past each edge so both spans are unambiguous:
+  // 14 studs across and 10 deep is four parts by three.
+  const from = project([-6, 0, -6], box)
+  const to = project([8, 0, 4], box)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+  await page.mouse.up()
+
+  // Four parts across and three deep: a filled block, not a single row.
+  await expect.poll(async () => (await savedParts(page)).length).toBe(12)
+  const parts = await savedParts(page)
+  const xs = [...new Set(parts.map((part) => part.position[0]))].sort((a, b) => a - b)
+  const zs = [...new Set(parts.map((part) => part.position[2]))].sort((a, b) => a - b)
+  expect(xs).toEqual([-6, -2, 2, 6])
+  expect(zs).toEqual([-6, -2, 2])
+
+  // Every cell of that block exactly once: flat, gap-free, nothing duplicated.
+  const covered = parts.map((part) => `${part.position[0]}/${part.position[2]}`)
+  expect([...covered].sort()).toEqual([-6, -2, 2].flatMap((z) => [-6, -2, 2, 6].map((x) => `${x}/${z}`)).sort())
+  expect(new Set(covered).size).toBe(12)
+  for (const part of parts) expect(part.position[1]).toBe(2)
+  for (let index = 1; index < xs.length; index += 1) {
+    expect(Math.abs(xs[index] - xs[index - 1] - 4)).toBeLessThan(1e-6)
+  }
+  for (let index = 1; index < zs.length; index += 1) {
+    expect(Math.abs(zs[index] - zs[index - 1] - 4)).toBeLessThan(1e-6)
+  }
+})

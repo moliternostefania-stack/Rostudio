@@ -7,7 +7,7 @@ export type Footprint = { minX: number; maxX: number; minZ: number; maxZ: number
 /** A face parts can be dropped onto: how high it is, and how wide. */
 export type Surface = { y: number; footprint: Footprint }
 
-/** A long drag on the plate can lay this many parts; more is a slip, not a build. */
+/** A drag can lay this many parts; a bigger rectangle is a slip, not a build. */
 export const MAX_RUN = 64
 
 /**
@@ -83,13 +83,35 @@ export function overlaps(a: Footprint, b: Footprint): boolean {
 }
 
 /**
- * The cells a tap or drag lays on a surface: the snapped cell it started on,
- * then one part per step along the way the finger travelled. Each part abuts
- * its neighbour exactly, and the run stops where the next one would no longer
- * fit on the surface. Cells in `taken` -- parts already standing on that same
- * face -- are left alone, so a run crossing them stays one flat row.
+ * The centres a drag reaches along one axis, from the start cell: one per part
+ * width the finger travelled, stopping where the next part would not fit on
+ * the surface instead of hanging off its edge.
  */
-export function runCells(options: {
+function axisCells(
+  start: number,
+  travel: number,
+  stride: number,
+  fit: (value: number) => number,
+): number[] {
+  const reach = Math.min(Math.floor(Math.abs(travel) / stride + 1e-6) + 1, MAX_RUN)
+  const direction = travel < 0 ? -1 : 1
+  const cells = [start]
+  for (let index = 1; index < reach; index += 1) {
+    const next = start + index * stride * direction
+    if (Math.abs(fit(next) - next) > 1e-6) break
+    cells.push(next)
+  }
+  return cells
+}
+
+/**
+ * The cells a tap or drag lays on a surface: one for a tap, and for a drag the
+ * filled rectangle its start and pointer span -- one part per width travelled
+ * on each axis. Neighbours abut exactly, the fill stops where a part would no
+ * longer fit on the surface, and cells in `taken` -- parts already standing on
+ * that same face -- are left alone, so the rectangle stays flat and unbroken.
+ */
+export function fillCells(options: {
   first: { x: number; z: number }
   pointer: { x: number; z: number }
   size: Vec3
@@ -99,31 +121,23 @@ export function runCells(options: {
   const { first, pointer, size, footprint } = options
   const snapped = snapPlacement(first.x, first.z)
   const cell = clampIntoFootprint(snapped.x, snapped.z, size, footprint)
-  const dx = pointer.x - first.x
-  const dz = pointer.z - first.z
-  const alongX = Math.abs(dx) >= Math.abs(dz)
-  const step = alongX ? Math.max(size[0], 0.01) : Math.max(size[2], 0.01)
-  const travel = alongX ? dx : dz
-  const wanted = Math.min(Math.floor(Math.abs(travel) / step + 1e-6) + 1, MAX_RUN)
-  const direction = travel < 0 ? -1 : 1
-  const cells = [cell]
-  for (let index = 1; index < wanted; index += 1) {
-    const next = alongX
-      ? { x: cell.x + index * step * direction, z: cell.z }
-      : { x: cell.x, z: cell.z + index * step * direction }
-    const fitted = clampIntoFootprint(next.x, next.z, size, footprint)
-    // The surface ran out: stop at the edge instead of hanging a part off it.
-    if (Math.abs(fitted.x - next.x) > 1e-6 || Math.abs(fitted.z - next.z) > 1e-6) break
-    cells.push(next)
+  const across = axisCells(cell.x, pointer.x - first.x, Math.max(size[0], 0.01), (x) =>
+    clampIntoFootprint(x, cell.z, size, footprint).x,
+  )
+  const deep = axisCells(cell.z, pointer.z - first.z, Math.max(size[2], 0.01), (z) =>
+    clampIntoFootprint(cell.x, z, size, footprint).z,
+  )
+  // Whole rows only, so the cap never leaves a half-filled edge.
+  const rows = Math.min(deep.length, Math.max(1, Math.floor(MAX_RUN / across.length)))
+  const cells: Array<{ x: number; z: number }> = []
+  for (const z of deep.slice(0, rows)) {
+    for (const x of across) cells.push({ x, z })
   }
   const taken = options.taken ?? []
   if (taken.length === 0) return cells
   // A cell that already holds a part on this face is filled: lay nothing there
-  // rather than a duplicate on top of it, and keep going past it.
-  return cells.filter((cell) => {
-    const box = cellFootprint(cell, size)
-    return !taken.some((other) => overlaps(box, other))
-  })
+  // rather than a duplicate on it, and keep the rest of the rectangle.
+  return cells.filter((spot) => !taken.some((other) => overlaps(cellFootprint(spot, size), other)))
 }
 
 /** Where a part of `size` sits on a cell so its bottom touches the face. */

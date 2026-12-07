@@ -12,7 +12,7 @@ export type PlaceHit =
   | { kind: 'ground'; x: number; z: number }
   | { kind: 'none' }
 
-/** A drag that lays a run of parts across the face it started on. */
+/** A drag that fills the face it started on, from where it began to the pointer. */
 export type FillRun = { start: PlaceHit; pointer: { x: number; z: number } }
 
 export type ViewportCallbacks = {
@@ -21,7 +21,7 @@ export type ViewportCallbacks = {
   onGroundPick: (point: PlacePoint) => void
   /** A tap with a shape in hand: place one part here. */
   onPlace: (hit: PlaceHit) => void
-  /** A drag with a shape in hand: lay parts from here to there. */
+  /** A drag with a shape in hand: fill the area from here to there. */
   onFill: (fill: FillRun) => void
   /** A drag handle was grabbed; the tool captures the part from here. */
   onGizmoStart: () => void
@@ -455,7 +455,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     // Pinching or dragging is a camera move, never a tap.
     if (wasMulti) return
     // Inserting places from its own handlers, which know which face was
-    // touched and can lay a run of parts.
+    // touched and can fill an area of parts.
     if (placing) return
     const moved = Math.hypot(event.clientX - startX, event.clientY - startY)
     if (moved > TAP_SLOP || performance.now() - startTime > TAP_TIME) return
