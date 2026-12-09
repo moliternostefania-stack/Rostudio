@@ -11,3 +11,6 @@ playwright-report
 # Release signing material — never committed. See README.
 android/keystore.properties
 android/*.jks
+
+# Local MCP settings hold the server URL and bearer token. See README.
+.mcp.rostudio.json

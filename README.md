@@ -107,6 +107,20 @@ root). The same suite runs in GitHub Actions on every push to `main` and on
 pull requests, in `.github/workflows/smoke.yml`, which installs the browser
 with its system dependencies itself.
 
+## MCP settings
+
+`.mcp.json` registers one HTTP MCP server called `rostudio`. It reads the
+server address and token from the environment, so no secret is committed:
+
+```bash
+export ROSTUDIO_MCP_URL="https://your-mcp-server.example/mcp"
+export ROSTUDIO_MCP_TOKEN="your-token"
+```
+
+For tools that do not expand variables, copy `.mcp.json` to
+`.mcp.rostudio.json` and put the address and token in directly. Git ignores
+that copy, so the token stays on your machine.
+
 ## Layout
 
 - `src/viewport/` — Three.js scene: baseplate, sky, parts, tap handling.

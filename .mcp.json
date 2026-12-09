@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "rostudio": {
+      "type": "http",
+      "url": "${ROSTUDIO_MCP_URL}",
+      "headers": {
+        "Authorization": "Bearer ${ROSTUDIO_MCP_TOKEN}"
+      }
+    }
+  }
+}
