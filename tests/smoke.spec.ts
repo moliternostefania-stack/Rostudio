@@ -1110,6 +1110,124 @@ test('A drag previews the area it will fill before the finger lifts', async ({ p
   await expect.poll(async () => (await savedParts(page)).length).toBe(12)
 })
 
+/** Presses at one page point, drags to another in small steps, then lifts. */
+async function swipe(
+  page: Page,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+) {
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+  await page.mouse.up()
+}
+
+test('A Delete swipe ghosts the parts it covers, erases them in one step, and undoes in one', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Baseplate/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  const box = await canvasBox(page)
+  // The same four by three block of parts the fill tests build.
+  await swipe(page, project([-6, 0, -6], box), project([8, 0, 4], box))
+  await expect.poll(async () => (await savedParts(page)).length).toBe(12)
+
+  // A tap on the empty sky clears the selection, so pressing Delete starts the
+  // tool without taking the fill it left selected.
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+  await page.mouse.click(box.x + box.w / 2, box.y + 30)
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+
+  // Swipe from the empty plate in front over four parts of the block: the
+  // finger is still down and nothing has gone.
+  const badge = page.locator('.fillcount')
+  await expect(badge).toHaveCount(0)
+  const from = project([14, 0, 10], box)
+  const to = project([0, 0, -4], box)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+  await expect(badge).toHaveText('Erase 4 parts')
+  expect((await savedParts(page)).length).toBe(12)
+  await page.mouse.up()
+
+  // The four ghosted parts went, and the other eight stay.
+  await expect(badge).toHaveCount(0)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(8)
+  const left = await savedParts(page)
+  expect(left.some((part) => part.position[0] > 0 && part.position[2] > -6)).toBe(false)
+  expect(left.filter((part) => part.position[2] === -6)).toHaveLength(4)
+
+  // One undo brings the whole swipe back; one redo takes it away again.
+  await undo(page).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(12)
+  await redo(page).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(8)
+  await undo(page).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(12)
+})
+
+test('A Delete swipe up a face erases the panel beside it and keeps the wall', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Baseplate/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  const box = await canvasBox(page)
+  // Three blocks stacked, so the face below the panel is free to start on.
+  for (const height of [0, 4, 8]) {
+    const tap = project([2, height, 2], box)
+    await page.mouse.click(tap.x, tap.y)
+    await expect.poll(async () => (await savedParts(page)).length).toBe(height / 4 + 1)
+  }
+
+  // Two parts built beside the +Z face, at the levels the erase swipe climbs.
+  await swipe(page, project([2, 6, 4], box), project([2, 14, 4], box))
+  await expect.poll(async () => (await savedParts(page)).length).toBe(5)
+
+  // A tap on the empty sky clears the selection, then the same panel is swiped
+  // away with the Delete tool.
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+  await page.mouse.click(box.x + box.w / 2, box.y + 30)
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+
+  const from = project([2, 2, 4], box)
+  const to = project([2, 14, 4], box)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+  await expect(page.locator('.fillcount')).toHaveText('Erase 2 parts')
+  expect((await savedParts(page)).length).toBe(5)
+  await page.mouse.up()
+
+  // The panel beside the face went; the three blocks of the wall itself stay.
+  await expect.poll(async () => (await savedParts(page)).length).toBe(3)
+  const kept = await savedParts(page)
+  expect(kept.every((part) => part.position[2] === 2)).toBe(true)
+  expect(kept.map((part) => part.position[1]).sort((a, b) => a - b)).toEqual([2, 6, 10])
+
+  // One undo puts the whole panel back.
+  await undo(page).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(5)
+})
+
 test('A drag up a side face raises a column instead of a row on the ground', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: /New place/ }).click()

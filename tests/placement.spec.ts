@@ -1,11 +1,14 @@
 import { expect, test } from '@playwright/test'
 import {
   cellFootprint,
+  eraseAreas,
+  eraseTargets,
   fillCells,
   plateSurface,
   restingPosition,
   topSurface,
   wallCells,
+  wallEraseAreas,
   type Box,
 } from '../src/placement'
 import type { Part } from '../src/types'
@@ -23,6 +26,18 @@ const plank: Part = {
 }
 
 const CUBE = [4, 4, 4] as [number, number, number]
+
+/** A plain block at a position, for the erase tests. */
+const partAt = (id: string, x: number, y: number, z: number): Part => ({
+  id,
+  name: id,
+  shape: 'block',
+  position: [x, y, z],
+  size: CUBE,
+  rotation: [0, 0, 0],
+  color: '#a3a2a5',
+  material: 'SmoothPlastic',
+})
 
 test('A turned support offers the top face and footprint it really covers', () => {
   const surface = topSurface(plank)
@@ -320,6 +335,56 @@ test('A downward drag lays levels below where it began, down to the ground', () 
 
   // A drag that ends at or above where it began never lays below the start.
   expect(wallCells({ ...wall, start: 10, height: 11 })).toEqual([[2, 10, 6]])
+})
+
+test('A Delete swipe covers the ground rectangle it spans, at any height', () => {
+  // Four cells in a row, from the plate up: height does not matter to an eraser.
+  const areas = eraseAreas({ first: { x: -6, z: -2 }, pointer: { x: 6, z: -2 } })
+  expect(areas.map((area) => `${area.minX}..${area.maxX}`)).toEqual(['-8..-4', '-4..0', '0..4', '4..8'])
+  for (const area of areas) {
+    expect([area.minZ, area.maxZ]).toEqual([-4, 0])
+    expect([area.minY, area.maxY]).toEqual([0, Infinity])
+  }
+
+  const parts = [
+    partAt('first', -6, 2, -2),
+    partAt('second', 2, 2, -2),
+    // A part stacked high above the row is still inside the same footprint.
+    partAt('tower', 2, 10, -2),
+    // Sharing one edge with the rectangle is not being inside it.
+    partAt('beside', 2, 2, 2),
+    partAt('far', 30, 2, -2),
+  ]
+  expect(eraseTargets(areas, parts).map((part) => part.id)).toEqual(['first', 'second', 'tower'])
+})
+
+test('A Delete swipe up a face covers the panel beside it, not the wall', () => {
+  const support: Box = { minX: 0, maxX: 4, minY: 0, maxY: 4, minZ: 0, maxZ: 4 }
+  const wall = { support, normal: [0, 0, 1] as [number, number, number], at: { x: 2, z: 4 } }
+
+  const areas = wallEraseAreas({ ...wall, height: 10 })
+  expect(areas.map((area) => `${area.minX}..${area.maxX}/${area.minZ}..${area.maxZ}/${area.minY}..${area.maxY}`)).toEqual([
+    '0..4/4..8/0..4',
+    '0..4/4..8/4..8',
+  ])
+
+  const parts = [
+    partAt('support', 2, 2, 2),
+    partAt('panel low', 2, 2, 6),
+    partAt('panel high', 2, 6, 6),
+    partAt('neighbour', 6, 2, 6),
+  ]
+  // The two panel parts go; the wall being swiped beside and its neighbour stay.
+  expect(eraseTargets(areas, parts).map((part) => part.id)).toEqual(['panel low', 'panel high'])
+
+  // Sliding along the face widens the erased panel by one column per width.
+  const wide = wallEraseAreas({ ...wall, height: 10, across: 5 })
+  expect(wide).toHaveLength(4)
+  expect(eraseTargets(wide, parts).map((part) => part.id)).toEqual([
+    'panel low',
+    'panel high',
+    'neighbour',
+  ])
 })
 
 test('A filled rectangle stops at each surface edge instead of hanging off it', () => {

@@ -38,8 +38,16 @@ export type FillRun = {
   wall?: WallRun
 }
 
-/** The centres a drag would lay, ready to be shown as ghosts before it lands. */
-export type FillPreview = { places: Vec3[]; size: Vec3 }
+/** One ghost: a part-sized box at the centre it would stand, or the one it covers. */
+export type FillGhost = { position: Vec3; size: Vec3 }
+
+/** The boxes a drag would lay or erase, shown while the finger is still down. */
+export type FillPreview = {
+  ghosts: FillGhost[]
+  erase?: boolean
+  /** Parts that step aside while an eraser ghost stands in their place. */
+  hide?: string[]
+}
 
 export type ViewportCallbacks = {
   /** `additive` is set when the tap should add to the selection. */
@@ -106,6 +114,8 @@ const TILE_PIXELS = STUDS_PER_TILE * PIXELS_PER_STUD
 /** Fog and sky horizon share one colour so the plate melts into the sky. */
 const HORIZON = 0xc9ddef
 const SELECTION = 0x2f9bff
+/** The ghosts of a delete swipe, so they cannot be taken for new parts. */
+const ERASE = 0xff5a5a
 const TAP_SLOP = 12
 const TAP_TIME = 700
 
@@ -631,6 +641,8 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   const clearFillPreview = () => {
     for (const ghost of previewGhosts) previewGroup.remove(ghost)
     previewGhosts.length = 0
+    // A ghost that hid real parts must never outlive its swipe.
+    for (const mesh of partMeshes.values()) mesh.visible = true
   }
 
   const setFillPreview = (preview: FillPreview | null) => {
@@ -638,21 +650,26 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       clearFillPreview()
       return
     }
-    while (previewGhosts.length > preview.places.length) {
+    // An eraser is red and a fill is blue; both are shown the same way. The
+    // parts a swipe will take step aside, so the red ghosts show the gap.
+    previewSkin.color.setHex(preview.erase ? ERASE : SELECTION)
+    previewWire.color.setHex(preview.erase ? ERASE : SELECTION)
+    const hidden = new Set(preview.hide ?? [])
+    for (const [id, mesh] of partMeshes) mesh.visible = !hidden.has(id)
+    while (previewGhosts.length > preview.ghosts.length) {
       const ghost = previewGhosts.pop()
       if (ghost) previewGroup.remove(ghost)
     }
-    while (previewGhosts.length < preview.places.length) {
+    while (previewGhosts.length < preview.ghosts.length) {
       const ghost = new THREE.Mesh(previewBox, previewSkin)
       ghost.add(new THREE.LineSegments(previewEdges, previewWire))
       previewGroup.add(ghost)
       previewGhosts.push(ghost)
     }
-    preview.places.forEach((_, index) => {
+    preview.ghosts.forEach((place, index) => {
       const ghost = previewGhosts[index]
-      const place = preview.places[index]
-      ghost.scale.set(preview.size[0], preview.size[1], preview.size[2])
-      ghost.position.set(place[0], place[1], place[2])
+      ghost.scale.set(place.size[0], place.size[1], place.size[2])
+      ghost.position.set(place.position[0], place.position[1], place.position[2])
     })
   }
 

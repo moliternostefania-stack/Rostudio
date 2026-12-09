@@ -7,6 +7,7 @@ import {
   getSpec,
   nudgePosition,
   nudgeSize,
+  partShadow,
   rotatePart,
   sameParts,
   setMaterial,
@@ -18,8 +19,26 @@ import { usePartHistory } from '../history'
 import { TEMPLATE_LABEL } from '../templates'
 import type { Part, PartMaterial, PartShape, Project, Tool, Vec3 } from '../types'
 import { Viewport } from '../viewport/Viewport'
-import type { FillRun, PlaceHit, ViewportHandle, WallRun } from '../viewport/createViewport'
-import { fillCells, partBody, partBox, plateSurface, topSurface, wallCells, type Surface } from '../placement'
+import type {
+  FillPreview,
+  FillRun,
+  PlaceHit,
+  ViewportHandle,
+  WallRun,
+} from '../viewport/createViewport'
+import {
+  eraseAreas,
+  eraseTargets,
+  fillCells,
+  partBody,
+  partBox,
+  plateSurface,
+  topSurface,
+  wallCells,
+  wallEraseAreas,
+  type Box,
+  type Surface,
+} from '../placement'
 import type { GizmoChange } from '../viewport/gizmo'
 import { Explorer } from './Explorer'
 import { InsertSheet } from './InsertSheet'
@@ -258,6 +277,36 @@ export function AppShell({ project, onBack, onChange }: Props) {
     })
   }
 
+  /** The grid cells a delete swipe covers, on the face it began on. */
+  const eraseCells = (fill: FillRun): Box[] => {
+    if (fill.start.kind === 'none') return []
+    const wall = fill.wall
+    if (wall) {
+      const support = partsRef.current.find((part) => part.id === wall.supportId)
+      if (!support) return []
+      return wallEraseAreas({
+        support: partBox(support),
+        normal: wall.normal,
+        at: wall.at,
+        height: wall.height,
+        start: wall.start,
+        across: wall.across,
+      })
+    }
+    return eraseAreas({ first: { x: fill.start.x, z: fill.start.z }, pointer: fill.pointer })
+  }
+
+  /** Takes every part a delete swipe covers away, as one history step. */
+  const eraseSwipe = (fill: FillRun) => {
+    const targets = eraseTargets(eraseCells(fill), partsRef.current)
+    if (targets.length === 0) return
+    const gone = new Set(targets.map((part) => part.id))
+    commitParts(
+      partsRef.current.filter((part) => !gone.has(part.id)),
+      'delete',
+    )
+  }
+
   /** The face under the pointer: the top of a part, or the plate. */
   const surfaceUnder = (hit: PlaceHit): Surface => {
     if (hit.kind === 'surface') {
@@ -273,7 +322,12 @@ export function AppShell({ project, onBack, onChange }: Props) {
   }
 
   const fillAcross = (fill: FillRun) => {
-    if (!insertShape || fill.start.kind === 'none') return
+    if (fill.start.kind === 'none') return
+    if (tool === 'delete') {
+      eraseSwipe(fill)
+      return
+    }
+    if (!insertShape) return
     const surface = surfaceUnder(fill.start)
     if (fill.wall) {
       placeParts(wallPlaces(fill.wall, surface, getSpec(insertShape).size))
@@ -284,15 +338,32 @@ export function AppShell({ project, onBack, onChange }: Props) {
 
   /**
    * Ghosts the parts a drag has in hand, so the rectangle and its count are
-   * visible while the finger is still down and a slip can be corrected.
+   * visible while the finger is still down and a slip can be corrected. A
+   * delete swipe ghosts the parts it will take, in red.
    */
   const previewFill = (fill: FillRun | null) => {
-    const shape = insertShape
-    if (!fill || !shape || fill.start.kind === 'none') {
-      viewportRef.current?.setFillPreview(null)
-      setPreviewCount(null)
+    const show = (preview: FillPreview | null) => {
+      viewportRef.current?.setFillPreview(preview)
+      setPreviewCount(preview ? preview.ghosts.length : null)
+    }
+    if (!fill || fill.start.kind === 'none') return show(null)
+
+    if (tool === 'delete') {
+      const targets = eraseTargets(eraseCells(fill), partsRef.current)
+      if (targets.length === 0) return show(null)
+      show({
+        erase: true,
+        ghosts: targets.map((part) => ({
+          position: part.position,
+          size: partShadow(part.size, part.rotation),
+        })),
+        hide: targets.map((part) => part.id),
+      })
       return
     }
+
+    const shape = insertShape
+    if (!shape) return show(null)
     const surface = surfaceUnder(fill.start)
     const spec = getSpec(shape)
     const places = fill.wall
@@ -300,8 +371,11 @@ export function AppShell({ project, onBack, onChange }: Props) {
       : cellsFor(surface, { x: fill.start.x, z: fill.start.z }, fill.pointer, spec.size).map(
           (cell): Vec3 => [cell.x, surface.y + spec.size[1] / 2, cell.z],
         )
-    viewportRef.current?.setFillPreview(places.length === 0 ? null : { places, size: spec.size })
-    setPreviewCount(places.length === 0 ? null : places.length)
+    show(
+      places.length === 0
+        ? null
+        : { ghosts: places.map((place) => ({ position: place, size: spec.size })) },
+    )
   }
 
   const groundPick = ({ x, z }: { x: number; z: number }) => {
@@ -366,7 +440,8 @@ export function AppShell({ project, onBack, onChange }: Props) {
         )
         setSelectedIds([])
       }
-      setTool('select')
+      // The tool stays in hand, so a swipe can erase more than the selection.
+      setTool('delete')
       return
     }
 
@@ -383,7 +458,9 @@ export function AppShell({ project, onBack, onChange }: Props) {
     setTool(next)
   }
 
-  const hint = insertShape
+  const hint = tool === 'delete'
+    ? 'Swipe across parts to erase them · Undo puts them back'
+    : insertShape
     ? `Tap a surface to place a ${getSpec(insertShape).label.toLowerCase()} · Drag to fill an area`
     : moving && selectedPart
       ? selectedParts.length > 1
@@ -415,7 +492,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
           template={project.template}
           parts={parts}
           selectedIds={selectedIds}
-          placing={insertShape !== null}
+          placing={insertShape !== null || tool === 'delete'}
           moving={moving}
           tool={tool}
           multi={multi}
@@ -429,9 +506,13 @@ export function AppShell({ project, onBack, onChange }: Props) {
           onGizmoDrag={dragGizmo}
           onGizmoEnd={endGizmo}
         />
-        {insertShape && previewCount !== null ? (
+        {(insertShape !== null || tool === 'delete') && previewCount !== null ? (
           <p className="fillcount" role="status">
-            {previewCount === 1 ? '1 part' : `${previewCount} parts`}
+            {tool === 'delete'
+              ? `Erase ${previewCount} ${previewCount === 1 ? 'part' : 'parts'}`
+              : previewCount === 1
+                ? '1 part'
+                : `${previewCount} parts`}
           </p>
         ) : null}
         <ToolRail

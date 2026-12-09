@@ -1,4 +1,4 @@
-import { PLATE_SIZE, partShadow, snapPlacement } from './parts'
+import { PLATE_SIZE, STUD_GRID, partShadow, snapPlacement } from './parts'
 import type { Part, Vec3 } from './types'
 
 /** The ground a surface covers, in studs. */
@@ -195,6 +195,55 @@ export function wallCell(options: {
     ? { x: normal[0] > 0 ? support.maxX + size[0] / 2 : support.minX - size[0] / 2, z: along }
     : { x: along, z: normal[2] > 0 ? support.maxZ + size[2] / 2 : support.minZ - size[2] / 2 }
   return clampIntoFootprint(beside.x, beside.z, size, footprint)
+}
+
+/** A bound wider than any floor, so a delete swipe is never clamped short. */
+const OPEN_FLOOR: Footprint = { minX: -1e6, maxX: 1e6, minZ: -1e6, maxZ: 1e6 }
+
+/** The grid cell a delete swipe measures with: the default 4-stud block. */
+const ERASE_STEP: Vec3 = [STUD_GRID, STUD_GRID, STUD_GRID]
+
+/**
+ * The cells a delete swipe covers on the ground: the filled rectangle its start
+ * and pointer span, from the plate up, so height never hides a part from it.
+ */
+export function eraseAreas(options: {
+  first: { x: number; z: number }
+  pointer: { x: number; z: number }
+}): Box[] {
+  return fillCells({ ...options, size: ERASE_STEP, footprint: OPEN_FLOOR }).map((cell) => ({
+    ...cellFootprint(cell, ERASE_STEP),
+    minY: 0,
+    maxY: Infinity,
+  }))
+}
+
+/**
+ * The cells a delete swipe covers beside a face: the levels it touched or
+ * climbed, one column per width it slid, standing off the face. A cell already
+ * filled is covered too -- this is what the swipe takes away, not what it adds.
+ */
+export function wallEraseAreas(options: {
+  support: Box
+  normal: Vec3
+  at: { x: number; z: number }
+  height: number
+  start?: number
+  across?: number
+}): Box[] {
+  return wallCells({ ...options, size: ERASE_STEP, footprint: OPEN_FLOOR, taken: [] }).map(
+    (place) => ({
+      ...cellFootprint({ x: place[0], z: place[2] }, ERASE_STEP),
+      minY: place[1] - ERASE_STEP[1] / 2,
+      maxY: place[1] + ERASE_STEP[1] / 2,
+    }),
+  )
+}
+
+/** The parts a delete swipe would remove: every part one of its cells touches. */
+export function eraseTargets(areas: ReadonlyArray<Box>, parts: ReadonlyArray<Part>): Part[] {
+  const boxes = parts.map((part) => partBox(part))
+  return parts.filter((_, index) => areas.some((area) => boxesOverlap(boxes[index], area)))
 }
 
 /**
