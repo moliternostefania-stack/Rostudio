@@ -121,6 +121,10 @@ For tools that do not expand variables, copy `.mcp.json` to
 `.mcp.rostudio.json` and put the address and token in directly. Git ignores
 that copy, so the token stays on your machine.
 
+In the app, open a place, open the drawer and pick the **MCP** tab. It saves the
+server URL and token with that place and shows the `.mcp.rostudio.json` text to
+copy.
+
 ## Layout
 
 - `src/viewport/` — Three.js scene: baseplate, sky, parts, tap handling.

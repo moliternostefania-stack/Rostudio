@@ -23,11 +23,21 @@ export type Part = {
   material: PartMaterial
 }
 
+/** The MCP server a place hands to a coding tool. */
+export type McpSettings = {
+  /** The server's HTTP endpoint, for example https://example.com/mcp. */
+  url: string
+  /** Sent as `Authorization: Bearer <token>`. */
+  token: string
+}
+
 export type Project = {
   id: string
   name: string
   template: TemplateId
   parts: Part[]
+  /** Kept with the place; absent until the MCP tab is filled in. */
+  mcp?: McpSettings
   updatedAt: number
   /** A small JPEG of the place, taken when you leave it. */
   thumbnail?: string

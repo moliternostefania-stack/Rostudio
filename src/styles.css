@@ -816,6 +816,27 @@ button {
   border-color: var(--accent);
 }
 
+/* The MCP tab: a server URL, its token, and the file text to hand over. */
+.mcp-field {
+  width: min(210px, 68%);
+  text-align: left;
+  font-size: 12px;
+}
+
+.mcp-json {
+  width: 100%;
+  min-height: 190px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
 .palette {
   display: grid;
   grid-template-columns: repeat(6, 1fr);

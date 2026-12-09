@@ -1,4 +1,12 @@
-import type { Part, PartMaterial, PartShape, Project, TemplateId, Vec3 } from './types'
+import type {
+  McpSettings,
+  Part,
+  PartMaterial,
+  PartShape,
+  Project,
+  TemplateId,
+  Vec3,
+} from './types'
 
 const STORAGE_KEY = 'rostudio.projects.v1'
 const TEMPLATE_IDS: TemplateId[] = ['baseplate', 'flat', 'empty']
@@ -56,9 +64,17 @@ function parseProject(value: unknown): Project | null {
     name: candidate.name,
     template,
     parts,
+    mcp: parseMcp(candidate.mcp),
     updatedAt: candidate.updatedAt,
     thumbnail: typeof candidate.thumbnail === 'string' ? candidate.thumbnail : undefined,
   }
+}
+
+function parseMcp(value: unknown): McpSettings | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const candidate = value as Record<string, unknown>
+  if (typeof candidate.url !== 'string' || typeof candidate.token !== 'string') return undefined
+  return { url: candidate.url, token: candidate.token }
 }
 
 function parsePart(value: unknown): Part | null {

@@ -360,6 +360,37 @@ test('a reload keeps the place but starts with empty history', async ({ page }) 
   await expect(redo(page)).toBeDisabled()
 })
 
+test('a place keeps its MCP settings and shows the file to hand to a coding tool', async ({ page }) => {
+  await newPlaceWithBlock(page)
+
+  // The drawer has a third tab beside Explorer and Properties.
+  await openPanel(page, 'Explorer')
+  await drawer(page).getByRole('button', { name: 'MCP' }).click()
+  const drawerBody = drawer(page)
+  await expect(drawerBody.getByLabel('Server URL')).toBeVisible()
+
+  await drawerBody.getByLabel('Server URL').fill('https://mcp.example.com/mcp')
+  await drawerBody.getByLabel('Bearer token').fill('secret-token')
+
+  // The panel shows the whole .mcp.rostudio.json, token included, ready to copy.
+  const file = drawerBody.getByLabel('.mcp.rostudio.json')
+  const written = JSON.parse(await file.inputValue()) as {
+    mcpServers: { rostudio: { type: string; url: string; headers: { Authorization: string } } }
+  }
+  expect(written.mcpServers.rostudio.type).toBe('http')
+  expect(written.mcpServers.rostudio.url).toBe('https://mcp.example.com/mcp')
+  expect(written.mcpServers.rostudio.headers.Authorization).toBe('Bearer secret-token')
+
+  // The settings belong to the place: a reload brings them back.
+  await closePanel(page)
+  await page.reload()
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  await openPanel(page, 'Explorer')
+  await drawer(page).getByRole('button', { name: 'MCP' }).click()
+  await expect(drawer(page).getByLabel('Server URL')).toHaveValue('https://mcp.example.com/mcp')
+  await expect(drawer(page).getByLabel('Bearer token')).toHaveValue('secret-token')
+})
+
 test('dragging each handle edits the part on that axis and undoes in one step', async ({
   page,
 }) => {

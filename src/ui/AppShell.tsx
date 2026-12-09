@@ -17,7 +17,7 @@ import {
 } from '../parts'
 import { usePartHistory } from '../history'
 import { TEMPLATE_LABEL } from '../templates'
-import type { Part, PartMaterial, PartShape, Project, Tool, Vec3 } from '../types'
+import type { McpSettings, Part, PartMaterial, PartShape, Project, Tool, Vec3 } from '../types'
 import { Viewport } from '../viewport/Viewport'
 import type {
   FillPreview,
@@ -42,6 +42,7 @@ import {
 import type { GizmoChange } from '../viewport/gizmo'
 import { Explorer } from './Explorer'
 import { InsertSheet } from './InsertSheet'
+import { McpPanel } from './McpPanel'
 import { PartToolTray } from './PartToolTray'
 import { PropertiesPanel } from './PropertiesPanel'
 import { PublishSheet } from './PublishSheet'
@@ -56,7 +57,7 @@ import {
   SlidersIcon,
 } from './icons'
 
-type Panel = 'explorer' | 'properties'
+type Panel = 'explorer' | 'properties' | 'mcp'
 type Axis = 0 | 1 | 2
 
 type Props = {
@@ -70,6 +71,9 @@ export function AppShell({ project, onBack, onChange }: Props) {
   // Read synchronously by the history, so back-to-back edits and undos always
   // start from the state the last one produced.
   const partsRef = useRef(parts)
+  // The MCP settings are saved with the place, outside the part history.
+  const [mcp, setMcp] = useState<McpSettings>(() => project.mcp ?? { url: '', token: '' })
+  const mcpRef = useRef(mcp)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [tool, setTool] = useState<Tool>('select')
   const [insertShape, setInsertShape] = useState<PartShape | null>(null)
@@ -96,6 +100,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     onChange({
       ...project,
       parts: partsRef.current,
+      mcp: mcpRef.current,
       updatedAt: Date.now(),
       thumbnail: thumbnail ?? undefined,
     })
@@ -134,9 +139,16 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const applyParts = (next: Part[]) => {
     partsRef.current = next
     setParts(next)
-    onChange({ ...project, parts: next, updatedAt: Date.now() })
+    onChange({ ...project, parts: next, mcp: mcpRef.current, updatedAt: Date.now() })
     // A part can disappear under undo, so drop a selection that no longer exists.
     setSelectedIds((ids) => ids.filter((id) => next.some((part) => part.id === id)))
+  }
+
+  /** Saves the MCP settings with the place, as one plain edit. */
+  const saveMcp = (next: McpSettings) => {
+    mcpRef.current = next
+    setMcp(next)
+    onChange({ ...project, mcp: next, updatedAt: Date.now() })
   }
 
   /** Applies an edit and remembers what it replaced, so it can be undone. */
@@ -579,7 +591,10 @@ export function AppShell({ project, onBack, onChange }: Props) {
         {panel && (
           <>
             <button className="scrim" aria-label="Close panel" onClick={() => setPanel(null)} />
-            <aside className="drawer" aria-label={panel === 'explorer' ? 'Explorer' : 'Properties'}>
+            <aside
+              className="drawer"
+              aria-label={panel === 'explorer' ? 'Explorer' : panel === 'properties' ? 'Properties' : 'MCP'}
+            >
               <div className="drawer-head">
                 <button
                   className="tab"
@@ -595,6 +610,13 @@ export function AppShell({ project, onBack, onChange }: Props) {
                 >
                   Properties
                 </button>
+                <button
+                  className="tab"
+                  aria-pressed={panel === 'mcp'}
+                  onClick={() => setPanel('mcp')}
+                >
+                  MCP
+                </button>
                 <button className="icon-btn" aria-label="Close panel" onClick={() => setPanel(null)}>
                   <CloseIcon size={18} />
                 </button>
@@ -608,6 +630,8 @@ export function AppShell({ project, onBack, onChange }: Props) {
                     multi={multi}
                     onSelect={selectPart}
                   />
+                ) : panel === 'mcp' ? (
+                  <McpPanel settings={mcp} onChange={saveMcp} />
                 ) : (
                   <PropertiesPanel
                     part={selectedPart}
