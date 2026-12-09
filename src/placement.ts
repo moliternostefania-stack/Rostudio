@@ -161,6 +161,18 @@ export function boxesOverlap(a: Box, b: Box): boolean {
 }
 
 /**
+ * Keeps a cell inside the span a part covers: the first column of a wall drag
+ * lines up with the part under the finger, so a drag begun on the seam between
+ * two parts sits flush with the part it touched instead of straddling both.
+ * A part narrower than the new one is centred on it.
+ */
+function pinInto(value: number, min: number, max: number, width: number): number {
+  const low = min + width / 2
+  const high = max - width / 2
+  return low > high ? (min + max) / 2 : Math.min(high, Math.max(low, value))
+}
+
+/**
  * Where a column against a face stands: the cell beside the face, on the
  * ground, half a part out from it along the face's horizontal normal.
  */
@@ -174,9 +186,14 @@ export function wallCell(options: {
   const { support, normal, at, size, footprint } = options
   const snapped = snapPlacement(at.x, at.z)
   const acrossX = Math.abs(normal[0]) >= Math.abs(normal[2])
+  // The column is pinned to the span of the part under the finger, so it lines
+  // up with that part rather than with a grid cell that may fall on its edge.
+  const along = acrossX
+    ? pinInto(snapped.z, support.minZ, support.maxZ, size[2])
+    : pinInto(snapped.x, support.minX, support.maxX, size[0])
   const beside = acrossX
-    ? { x: normal[0] > 0 ? support.maxX + size[0] / 2 : support.minX - size[0] / 2, z: snapped.z }
-    : { x: snapped.x, z: normal[2] > 0 ? support.maxZ + size[2] / 2 : support.minZ - size[2] / 2 }
+    ? { x: normal[0] > 0 ? support.maxX + size[0] / 2 : support.minX - size[0] / 2, z: along }
+    : { x: along, z: normal[2] > 0 ? support.maxZ + size[2] / 2 : support.minZ - size[2] / 2 }
   return clampIntoFootprint(beside.x, beside.z, size, footprint)
 }
 

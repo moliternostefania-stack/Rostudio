@@ -220,6 +220,49 @@ test('A drag along a face widens the column into a panel', () => {
   ])
 })
 
+test('A drag begun between two parts starts in front of the part it touched', () => {
+  const plate = plateSurface()
+  // Two 8-wide parts stand side by side and meet at x = 6, so the seam between
+  // them falls between two 4-stud cells: a column begun there must not straddle
+  // both parts by half a part each.
+  const left: Box = { minX: -2, maxX: 6, minY: 0, maxY: 4, minZ: 0, maxZ: 4 }
+  const right: Box = { minX: 6, maxX: 14, minY: 0, maxY: 4, minZ: 0, maxZ: 4 }
+  const wall = {
+    normal: [0, 0, 1] as [number, number, number],
+    at: { x: 6, z: 4 },
+    size: CUBE,
+    footprint: plate.footprint,
+  }
+
+  // The finger is on the seam: the first column lines up with the part it is
+  // on, flush with the seam, instead of hanging over both neighbours.
+  expect(wallCells({ ...wall, support: right, height: 4 })).toEqual([[8, 2, 6]])
+  expect(wallCells({ ...wall, support: left, height: 4 })).toEqual([[4, 2, 6]])
+
+  // Sliding along builds on from that first column, flush at every step.
+  expect(wallCells({ ...wall, support: right, height: 4, across: 5 })).toEqual([
+    [8, 2, 6],
+    [12, 2, 6],
+  ])
+
+  // A part already in the first column is skipped, not duplicated, and the
+  // column carries on above it.
+  const taken: Box[] = [{ minX: 6, maxX: 10, minY: 0, maxY: 4, minZ: 4, maxZ: 8 }]
+  expect(wallCells({ ...wall, support: right, height: 10, taken })).toEqual([[8, 6, 6]])
+
+  // The same rule holds along a face that looks the other way: the column
+  // lines up inside the part's own span on Z.
+  expect(
+    wallCells({
+      ...wall,
+      normal: [1, 0, 0],
+      at: { x: 4, z: 6 },
+      support: { minX: 0, maxX: 4, minY: 0, maxY: 4, minZ: -2, maxZ: 6 },
+      height: 4,
+    }),
+  ).toEqual([[6, 2, 4]])
+})
+
 test('A drag started at height builds the panel where the face was touched', () => {
   const plate = plateSurface()
   const support: Box = { minX: 0, maxX: 4, minY: 0, maxY: 4, minZ: 0, maxZ: 4 }

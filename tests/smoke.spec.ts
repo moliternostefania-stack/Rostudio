@@ -51,6 +51,18 @@ async function closePanel(page: Page) {
   await expect(drawer(page)).toBeHidden()
 }
 
+/** Selects a part by name and types an exact width into Properties. */
+async function setWidth(page: Page, name: string, studs: number) {
+  await openPanel(page, 'Explorer')
+  await drawer(page).getByRole('button', { name }).click()
+  await openPanel(page, 'Properties')
+  await page.locator('.prop-input').nth(3).fill(String(studs))
+  await expect
+    .poll(async () => (await savedParts(page)).find((part) => part.name === name)?.size[0])
+    .toBe(studs)
+  await closePanel(page)
+}
+
 /** Selects Block 1 by tapping it, falling back to the Explorer row. */
 async function selectBlockOne(page: Page) {
   await page.getByRole('button', { name: 'Select' }).click()
@@ -1219,4 +1231,55 @@ test('A sideways drag on a raised face floats the panel where the finger is', as
   expect(panel).toHaveLength(2)
   expect(panel.map((part) => part.position[1]).sort((a, b) => a - b)).toEqual([6, 6])
   expect(panel.map((part) => part.position[0]).sort((a, b) => a - b)).toEqual([2, 6])
+})
+
+test('A wall drag begun on the seam between two parts lines up with the part it touched', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Baseplate/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  const box = await canvasBox(page)
+  // Two 8-wide parts stand side by side and meet at x = 6: a seam that falls
+  // between the 4-stud cells the wall builder snaps to.
+  const first = project([2, 0, 2], box)
+  await page.mouse.click(first.x, first.y)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(1)
+  await setWidth(page, 'Block 1', 8)
+
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+  const second = project([10, 0, 2], box)
+  await page.mouse.click(second.x, second.y)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+  await setWidth(page, 'Block 2', 8)
+
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+
+  // The finger lands on the seam, half a stud inside the right part, and climbs
+  // its +Z face, so the first column must line up with the right part.
+  const from = project([6.5, 3, 4], box)
+  const to = project([6.5, 10, 4], box)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * step) / 8, from.y + ((to.y - from.y) * step) / 8)
+  }
+
+  // Finger still down: two ghosts at the level climbed, nothing saved yet.
+  await expect(page.locator('.fillcount')).toHaveText('2 parts')
+  expect((await savedParts(page)).length).toBe(2)
+  await page.mouse.up()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(4)
+
+  const panel = (await savedParts(page)).filter((part) => part.position[2] === 6)
+  // The column sits in front of the part it was dragged on: flush with the seam
+  // at x = 6 and covering x 6 to 10, never half over each neighbour.
+  expect(panel).toHaveLength(2)
+  expect(panel.map((part) => part.position[0])).toEqual([8, 8])
+  expect(panel.map((part) => part.position[1]).sort((a, b) => a - b)).toEqual([2, 6])
+  expect(new Set((await savedParts(page)).map((part) => `${part.position[0]}/${part.position[1]}/${part.position[2]}`)).size).toBe(4)
 })
