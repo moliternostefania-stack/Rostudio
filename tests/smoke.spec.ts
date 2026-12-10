@@ -54,7 +54,8 @@ async function closePanel(page: Page) {
 /** Selects a part by name and types an exact width into Properties. */
 async function setWidth(page: Page, name: string, studs: number) {
   await openPanel(page, 'Explorer')
-  await drawer(page).getByRole('button', { name }).click()
+  // Anchored, so the row's actions button ("Actions for Block 1") is not also matched.
+  await drawer(page).getByRole('button', { name: new RegExp(`^${name}`) }).click()
   await openPanel(page, 'Properties')
   await page.locator('.prop-input').nth(3).fill(String(studs))
   await expect
@@ -70,7 +71,7 @@ async function selectBlockOne(page: Page) {
   await openPanel(page, 'Properties')
   if (!(await page.locator('.prop-name').isVisible({ timeout: 2_000 }))) {
     await openPanel(page, 'Explorer')
-    await drawer(page).getByRole('button', { name: 'Block 1' }).click()
+    await drawer(page).getByRole('button', { name: /^Block 1/ }).click()
     await openPanel(page, 'Properties')
   }
   await expect(page.locator('.prop-name')).toHaveText('Block 1')
@@ -458,6 +459,95 @@ test('the Explorer lists each part with its size and material and filters by sea
   await expect(rows.getByRole('button', { name: /^Block 1/ })).toBeVisible()
 })
 
+test('a part is renamed from its Explorer row, kept with the place and undone in one step', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  await openPanel(page, 'Explorer')
+  const rows = drawer(page)
+
+  // The row menu opens from its actions button, and Rename turns the row into a field.
+  await rows.getByRole('button', { name: 'Actions for Block 1' }).click()
+  await rows.getByRole('button', { name: 'Rename', exact: true }).click()
+  const field = rows.getByLabel('Part name')
+  await expect(field).toHaveValue('Block 1')
+  await field.fill('Front door')
+  await field.press('Enter')
+
+  await expect(rows.getByRole('button', { name: /^Front door/ })).toBeVisible()
+  expect((await savedParts(page))[0].name).toBe('Front door')
+  await closePanel(page)
+
+  // The whole name is one undo step, and redo puts it back.
+  await undo(page).click()
+  expect((await savedParts(page))[0].name).toBe('Block 1')
+  await redo(page).click()
+  expect((await savedParts(page))[0].name).toBe('Front door')
+
+  // The place keeps the name across a reload.
+  await page.reload()
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  expect((await savedParts(page))[0].name).toBe('Front door')
+  await openPanel(page, 'Explorer')
+  await expect(drawer(page).getByRole('button', { name: /^Front door/ })).toBeVisible()
+})
+
+test('holding a part row opens a menu whose Shape submenu fills the selection and deletes it', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+  await page.mouse.click(300, 470)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+
+  // Select both parts from the Explorer.
+  await openPanel(page, 'Explorer')
+  const rows = drawer(page)
+  await rows.getByRole('button', { name: /^Block 1/ }).click()
+  await closePanel(page)
+  await page.getByRole('button', { name: 'Multi' }).click()
+  await openPanel(page, 'Explorer')
+  await rows.getByRole('button', { name: /^Block 2/ }).click()
+  await expect(rows.getByText(/^2 parts in the workspace. 2 selected./)).toBeVisible()
+
+  // Holding a selected row opens its menu without changing the selection.
+  const row = rows.getByRole('button', { name: /^Block 1/ })
+  const box = await row.boundingBox()
+  if (!box) throw new Error('the Block 1 row is missing')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(600)
+  await page.mouse.up()
+
+  const menu = rows.getByRole('group', { name: 'Actions for Block 1' })
+  await expect(menu).toBeVisible()
+  await menu.getByRole('button', { name: /^Shape/ }).click()
+  // The > lists the shapes to fill with: triangle, rounded and the rest.
+  const shapes = menu.getByRole('group', { name: 'Part shape' })
+  await expect(shapes.getByRole('button', { name: 'Wedge', exact: true })).toContainText(
+    'Triangle',
+  )
+  await shapes.getByRole('button', { name: 'Sphere', exact: true }).click()
+  await expect
+    .poll(async () => (await savedParts(page)).map((part) => part.shape))
+    .toEqual(['sphere', 'sphere'])
+
+  // One undo step puts both shapes back, and redo reapplies them.
+  await undo(page).click()
+  await expect
+    .poll(async () => (await savedParts(page)).map((part) => part.shape))
+    .toEqual(['block', 'block'])
+  await redo(page).click()
+
+  // Delete in the same menu takes the whole selection, and undo puts it back.
+  await rows.getByRole('button', { name: 'Actions for Block 1' }).click()
+  await menu.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(0)
+  await undo(page).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+})
+
 test('a reload keeps the place but starts with empty history', async ({ page }) => {
   await newPlaceWithBlock(page)
   await page.reload()
@@ -624,9 +714,9 @@ test('a multi-selection edits together, copy and paste is one step, and the came
   // the selection and then again to add it to Block 1.
   await page.getByRole('button', { name: 'Multi' }).click()
   await openPanel(page, 'Explorer')
-  await drawer(page).getByRole('button', { name: 'Corner wedge 1' }).click()
-  await drawer(page).getByRole('button', { name: 'Block 1' }).click()
-  await drawer(page).getByRole('button', { name: 'Corner wedge 1' }).click()
+  await drawer(page).getByRole('button', { name: /^Corner wedge 1/ }).click()
+  await drawer(page).getByRole('button', { name: /^Block 1/ }).click()
+  await drawer(page).getByRole('button', { name: /^Corner wedge 1/ }).click()
   await openPanel(page, 'Properties')
   await expect(page.locator('.prop-name')).toHaveText('2 parts selected')
 
@@ -761,7 +851,7 @@ test('Focus frames one part, then the group', async ({ page }) => {
   // is the only tap needed in multi mode.
   await page.getByRole('button', { name: 'Multi' }).click()
   await openPanel(page, 'Explorer')
-  await drawer(page).getByRole('button', { name: 'Block 1' }).click()
+  await drawer(page).getByRole('button', { name: /^Block 1/ }).click()
   await closePanel(page)
   expect(await savedParts(page)).toHaveLength(2)
   await page.getByRole('button', { name: 'Focus camera' }).click()
@@ -999,8 +1089,8 @@ test('Focus frames a turned part by the box it really covers', async ({ page }) 
   // All three: the red cube is still selected, so two row taps finish the set.
   await page.getByRole('button', { name: 'Multi' }).click()
   await openPanel(page, 'Explorer')
-  await drawer(page).getByRole('button', { name: 'Block 1' }).click()
-  await drawer(page).getByRole('button', { name: 'Block 2' }).click()
+  await drawer(page).getByRole('button', { name: /^Block 1/ }).click()
+  await drawer(page).getByRole('button', { name: /^Block 2/ }).click()
   await closePanel(page)
   expect(await savedParts(page)).toHaveLength(3)
 

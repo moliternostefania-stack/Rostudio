@@ -138,6 +138,7 @@ export function sameParts(a: Part[], b: Part[]): boolean {
     const other = b[index]
     return (
       part.id === other.id &&
+      part.name === other.name &&
       part.shape === other.shape &&
       part.color === other.color &&
       part.material === other.material &&

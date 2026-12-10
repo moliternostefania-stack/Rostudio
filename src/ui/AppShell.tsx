@@ -210,6 +210,44 @@ export function AppShell({ project, onBack, onChange }: Props) {
     if (next) applyParts(next)
   }
 
+  /** Gives one part a new name, as one undo step. */
+  const renamePart = (id: string, name: string) => {
+    const trimmed = name.trim()
+    if (trimmed === '') return
+    commitParts(
+      partsRef.current.map((part) => (part.id === id ? { ...part, name: trimmed } : part)),
+      'rename',
+    )
+  }
+
+  /** Fills every chosen part with one shape, as one undo step. */
+  const shapeParts = (ids: string[], shape: PartShape) => {
+    if (ids.length === 0) return
+    commitParts(
+      partsRef.current.map((part) => (ids.includes(part.id) ? { ...part, shape } : part)),
+      'shape',
+    )
+  }
+
+  /** Fresh copies of the chosen parts, selected and placed beside the originals. */
+  const duplicateSome = (ids: string[]) => {
+    if (ids.length === 0) return
+    const copies = duplicateParts(partsRef.current, ids)
+    if (copies.length === 0) return
+    commitParts([...partsRef.current, ...copies], 'duplicate')
+    setSelectedIds(copies.map((copy) => copy.id))
+  }
+
+  /** Takes the chosen parts away, as one undo step. */
+  const deleteSome = (ids: string[]) => {
+    if (ids.length === 0) return
+    commitParts(
+      partsRef.current.filter((part) => !ids.includes(part.id)),
+      'delete',
+    )
+    setSelectedIds((current) => current.filter((id) => !ids.includes(id)))
+  }
+
   /** Taps replace the selection, unless multi-select is on. */
   const selectPart = (id: string | null, additive: boolean) => {
     if (!id) {
@@ -485,24 +523,14 @@ export function AppShell({ project, onBack, onChange }: Props) {
     setInsertShape(null)
 
     if (next === 'delete') {
-      if (selectedIds.length > 0) {
-        commitParts(
-          partsRef.current.filter((part) => !selectedIds.includes(part.id)),
-          'delete',
-        )
-        setSelectedIds([])
-      }
+      deleteSome(selectedIds)
       // The tool stays in hand, so a swipe can erase more than the selection.
       setTool('delete')
       return
     }
 
     if (next === 'duplicate') {
-      if (selectedIds.length > 0) {
-        const copies = duplicateParts(partsRef.current, selectedIds)
-        commitParts([...partsRef.current, ...copies], 'duplicate')
-        setSelectedIds(copies.map((copy) => copy.id))
-      }
+      duplicateSome(selectedIds)
       setTool('select')
       return
     }
@@ -669,6 +697,10 @@ export function AppShell({ project, onBack, onChange }: Props) {
                     selectedIds={selectedIds}
                     multi={multi}
                     onSelect={selectPart}
+                    onRename={renamePart}
+                    onShape={shapeParts}
+                    onDuplicate={duplicateSome}
+                    onDelete={deleteSome}
                   />
                 ) : panel === 'mcp' ? (
                   <McpPanel settings={mcp} onChange={saveMcp} />

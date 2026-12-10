@@ -48,6 +48,27 @@ export const ChevronDownIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const ChevronRightIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M9 5l7 7-7 7" />
+  </Svg>
+)
+
+export const MoreIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="5.5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="18.5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+  </Svg>
+)
+
+export const PencilIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 20l4.2-1 11-11-3.2-3.2-11 11L4 20z" />
+    <path d="M13.8 6l4.2 4.2" />
+  </Svg>
+)
+
 export const CursorIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M6 4l12 7-5.2 1.4L11 19z" />
