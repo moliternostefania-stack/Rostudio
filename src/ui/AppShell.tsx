@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { App as DeviceApp } from '@capacitor/app'
 import {
+  DEFAULT_INSERT,
   createPart,
   duplicateParts,
   getSpec,
@@ -17,7 +18,16 @@ import {
 } from '../parts'
 import { usePartHistory } from '../history'
 import { TEMPLATE_LABEL } from '../templates'
-import type { McpSettings, Part, PartMaterial, PartShape, Project, Tool, Vec3 } from '../types'
+import type {
+  InsertSettings,
+  McpSettings,
+  Part,
+  PartMaterial,
+  PartShape,
+  Project,
+  Tool,
+  Vec3,
+} from '../types'
 import { Viewport } from '../viewport/Viewport'
 import type {
   FillPreview,
@@ -74,6 +84,12 @@ export function AppShell({ project, onBack, onChange }: Props) {
   // The MCP settings are saved with the place, outside the part history.
   const [mcp, setMcp] = useState<McpSettings>(() => project.mcp ?? { url: '', token: '' })
   const mcpRef = useRef(mcp)
+  // The Insert tool starts from the last shape, size, colour and material used
+  // in this place. They sit outside the part history, like the MCP settings.
+  const [lastInsert, setLastInsert] = useState<InsertSettings>(
+    () => project.insert ?? DEFAULT_INSERT,
+  )
+  const lastInsertRef = useRef(lastInsert)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [tool, setTool] = useState<Tool>('select')
   const [insertShape, setInsertShape] = useState<PartShape | null>(null)
@@ -100,6 +116,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     onChange({
       ...project,
       parts: partsRef.current,
+      insert: lastInsertRef.current,
       mcp: mcpRef.current,
       updatedAt: Date.now(),
       thumbnail: thumbnail ?? undefined,
@@ -139,7 +156,13 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const applyParts = (next: Part[]) => {
     partsRef.current = next
     setParts(next)
-    onChange({ ...project, parts: next, mcp: mcpRef.current, updatedAt: Date.now() })
+    onChange({
+      ...project,
+      parts: next,
+      insert: lastInsertRef.current,
+      mcp: mcpRef.current,
+      updatedAt: Date.now(),
+    })
     // A part can disappear under undo, so drop a selection that no longer exists.
     setSelectedIds((ids) => ids.filter((id) => next.some((part) => part.id === id)))
   }
@@ -148,7 +171,25 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const saveMcp = (next: McpSettings) => {
     mcpRef.current = next
     setMcp(next)
-    onChange({ ...project, mcp: next, updatedAt: Date.now() })
+    onChange({
+      ...project,
+      insert: lastInsertRef.current,
+      mcp: next,
+      updatedAt: Date.now(),
+    })
+  }
+
+  /** Saves the Insert tool's last choice with the place, as one plain edit. */
+  const saveLastInsert = (next: InsertSettings) => {
+    lastInsertRef.current = next
+    setLastInsert(next)
+    onChange({
+      ...project,
+      parts: partsRef.current,
+      insert: next,
+      mcp: mcpRef.current,
+      updatedAt: Date.now(),
+    })
   }
 
   /** Applies an edit and remembers what it replaced, so it can be undone. */
@@ -251,9 +292,10 @@ export function AppShell({ project, onBack, onChange }: Props) {
     const shape = insertShape
     if (!shape || places.length === 0) return
     const existing = partsRef.current
+    const look = lastInsertRef.current
     const created: Part[] = []
     for (const [x, y, z] of places) {
-      const part = createPart(shape, x, z, [...existing, ...created])
+      const part = createPart(shape, x, z, [...existing, ...created], look)
       created.push({ ...part, position: [x, y, z] })
     }
     commitParts([...existing, ...created], places.length > 1 ? 'fill' : 'insert')
@@ -267,9 +309,9 @@ export function AppShell({ project, onBack, onChange }: Props) {
   ) => {
     const shape = insertShape
     if (!shape) return
-    const spec = getSpec(shape)
-    const cells = cellsFor(surface, first, pointer, spec.size)
-    placeParts(cells.map((cell): Vec3 => [cell.x, surface.y + spec.size[1] / 2, cell.z]))
+    const size = lastInsertRef.current.size
+    const cells = cellsFor(surface, first, pointer, size)
+    placeParts(cells.map((cell): Vec3 => [cell.x, surface.y + size[1] / 2, cell.z]))
   }
 
   /** The panel a wall drag would lay: the same cells the release lays. */
@@ -342,7 +384,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     if (!insertShape) return
     const surface = surfaceUnder(fill.start)
     if (fill.wall) {
-      placeParts(wallPlaces(fill.wall, surface, getSpec(insertShape).size))
+      placeParts(wallPlaces(fill.wall, surface, lastInsertRef.current.size))
       return
     }
     layParts(surface, { x: fill.start.x, z: fill.start.z }, fill.pointer)
@@ -377,16 +419,14 @@ export function AppShell({ project, onBack, onChange }: Props) {
     const shape = insertShape
     if (!shape) return show(null)
     const surface = surfaceUnder(fill.start)
-    const spec = getSpec(shape)
+    const size = lastInsertRef.current.size
     const places = fill.wall
-      ? wallPlaces(fill.wall, surface, spec.size)
-      : cellsFor(surface, { x: fill.start.x, z: fill.start.z }, fill.pointer, spec.size).map(
-          (cell): Vec3 => [cell.x, surface.y + spec.size[1] / 2, cell.z],
+      ? wallPlaces(fill.wall, surface, size)
+      : cellsFor(surface, { x: fill.start.x, z: fill.start.z }, fill.pointer, size).map(
+          (cell): Vec3 => [cell.x, surface.y + size[1] / 2, cell.z],
         )
     show(
-      places.length === 0
-        ? null
-        : { ghosts: places.map((place) => ({ position: place, size: spec.size })) },
+      places.length === 0 ? null : { ghosts: places.map((place) => ({ position: place, size })) },
     )
   }
 
@@ -681,8 +721,10 @@ export function AppShell({ project, onBack, onChange }: Props) {
         {insertOpen && (
           <InsertSheet
             shape={insertShape}
-            onPick={(shape) => {
-              setInsertShape(shape)
+            last={lastInsert}
+            onPick={(next) => {
+              saveLastInsert(next)
+              setInsertShape(next.shape)
               setTool('part')
               setInsertOpen(false)
             }}

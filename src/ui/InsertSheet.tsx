@@ -1,19 +1,110 @@
+import { useState } from 'react'
 import { PART_ICONS } from './icons'
-import { PART_SPECS } from '../parts'
-import type { PartShape } from '../types'
+import { BRICK_COLORS, MATERIALS, PART_SPECS, getMaterial } from '../parts'
+import type { InsertSettings, PartShape, Vec3 } from '../types'
 
 type Props = {
+  /** The shape the tool is armed with, if any. */
   shape: PartShape | null
-  onPick: (shape: PartShape) => void
+  /** What the last insert in this place used. */
+  last: InsertSettings
+  onPick: (next: InsertSettings) => void
   onClose: () => void
 }
 
-export function InsertSheet({ shape, onPick, onClose }: Props) {
+const SIZES: { axis: 0 | 1 | 2; key: string; label: string }[] = [
+  { axis: 0, key: 'X', label: 'Insert width' },
+  { axis: 1, key: 'Y', label: 'Insert height' },
+  { axis: 2, key: 'Z', label: 'Insert depth' },
+]
+
+export function InsertSheet({ shape, last, onPick, onClose }: Props) {
+  // The sheet opens on the place's last choices, and the shape it is armed with.
+  const [draft, setDraft] = useState<InsertSettings>(() =>
+    shape && shape !== last.shape ? { ...last, shape } : { ...last },
+  )
+
+  const setSize = (axis: 0 | 1 | 2, raw: string) => {
+    const value = Number(raw)
+    if (raw === '' || !Number.isFinite(value)) return
+    const size: Vec3 = [draft.size[0], draft.size[1], draft.size[2]]
+    size[axis] = Math.min(512, Math.max(1, Math.round(value * 100) / 100))
+    setDraft({ ...draft, size })
+  }
+
   return (
     <div className="sheet-wrap" onClick={onClose} role="presentation">
       <section className="sheet" onClick={(event) => event.stopPropagation()}>
         <h2>Insert part</h2>
-        <p>Pick a shape, then tap the ground to place it. Parts snap to a 4-stud grid.</p>
+        <p>
+          Pick a shape, then tap the ground to place it. The size, colour and material stay
+          from your last part in this place. Parts snap to a 4-stud grid.
+        </p>
+
+        <section className="insert-group">
+          <h3>Size · studs</h3>
+          <div className="insert-sizes">
+            {SIZES.map(({ axis, key, label }) => (
+              <label className="insert-size" key={key}>
+                <span>{key}</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step={1}
+                  min={1}
+                  max={512}
+                  aria-label={label}
+                  value={draft.size[axis]}
+                  onChange={(event) => setSize(axis, event.target.value)}
+                />
+              </label>
+            ))}
+          </div>
+        </section>
+
+        <section className="insert-group">
+          <h3>Material</h3>
+          <div className="materials">
+            {MATERIALS.map((material) => (
+              <button
+                key={material.id}
+                className="material"
+                aria-label={material.label}
+                aria-pressed={material.id === draft.material}
+                onClick={() => setDraft({ ...draft, material: material.id })}
+              >
+                {material.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="insert-group">
+          <h3>Colour</h3>
+          <div className="palette">
+            {BRICK_COLORS.map((brick) => (
+              <button
+                key={brick.hex}
+                className="swatch"
+                style={{ background: brick.hex }}
+                aria-label={brick.name}
+                aria-pressed={brick.hex.toLowerCase() === draft.color.toLowerCase()}
+                onClick={() => setDraft({ ...draft, color: brick.hex })}
+              />
+            ))}
+          </div>
+          <div className="prop-row">
+            <span className="prop-key">Custom</span>
+            <input
+              className="colorpick"
+              type="color"
+              aria-label="Insert colour"
+              value={draft.color}
+              onChange={(event) => setDraft({ ...draft, color: event.target.value })}
+            />
+          </div>
+        </section>
+
         <div className="partgrid">
           {PART_SPECS.map((spec) => {
             const Icon = PART_ICONS[spec.shape]
@@ -21,20 +112,26 @@ export function InsertSheet({ shape, onPick, onClose }: Props) {
               <button
                 key={spec.shape}
                 className="parttile"
-                aria-pressed={spec.shape === shape}
-                onClick={() => onPick(spec.shape)}
+                aria-pressed={spec.shape === draft.shape}
+                onClick={() => onPick({ ...draft, shape: spec.shape })}
               >
-                <span className="parttile-art" style={{ background: spec.color }}>
+                <span className="parttile-art" style={{ background: draft.color }}>
                   <Icon size={26} />
                 </span>
                 <span className="parttile-label">{spec.label}</span>
                 <small>
-                  {spec.size[0]} × {spec.size[1]} × {spec.size[2]} studs
+                  {draft.size[0]} × {draft.size[1]} × {draft.size[2]} studs
                 </small>
               </button>
             )
           })}
         </div>
+
+        <p className="insert-summary">
+          Next part: {draft.size[0]} × {draft.size[1]} × {draft.size[2]} studs ·{' '}
+          {getMaterial(draft.material).label}
+        </p>
+
         <div className="sheet-actions">
           <button className="btn" onClick={onClose}>
             Cancel

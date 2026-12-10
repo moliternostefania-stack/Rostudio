@@ -23,6 +23,15 @@ export type Part = {
   material: PartMaterial
 }
 
+/** The Insert tool's last choices in a place: what the next insert starts from. */
+export type InsertSettings = {
+  shape: PartShape
+  /** Full size in studs, copied to the next part. */
+  size: Vec3
+  color: string
+  material: PartMaterial
+}
+
 /** The MCP server a place hands to a coding tool. */
 export type McpSettings = {
   /** The server's HTTP endpoint, for example https://example.com/mcp. */
@@ -36,6 +45,8 @@ export type Project = {
   name: string
   template: TemplateId
   parts: Part[]
+  /** Kept with the place; absent until the first insert is chosen. */
+  insert?: InsertSettings
   /** Kept with the place; absent until the MCP tab is filled in. */
   mcp?: McpSettings
   updatedAt: number

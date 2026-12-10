@@ -1,4 +1,4 @@
-import type { Part, PartMaterial, PartShape, Vec3 } from './types'
+import type { InsertSettings, Part, PartMaterial, PartShape, Vec3 } from './types'
 
 /** Parts snap to a 4-stud grid, like a Roblox baseplate drawn out in 4×4 tiles. */
 export const STUD_GRID = 4
@@ -73,6 +73,14 @@ export function getSpec(shape: PartShape): PartSpec {
   return PART_SPECS.find((spec) => spec.shape === shape) ?? PART_SPECS[0]
 }
 
+/** What the Insert tool starts from in a place that has no last part yet. */
+export const DEFAULT_INSERT: InsertSettings = {
+  shape: 'block',
+  size: [4, 4, 4],
+  color: '#a3a2a5',
+  material: 'SmoothPlastic',
+}
+
 /**
  * Half-extents of a part's box once it is turned: the axis-aligned shadow it
  * covers. Matches three's Euler 'XYZ' rotation order, which is what the meshes
@@ -140,18 +148,26 @@ export function sameParts(a: Part[], b: Part[]): boolean {
   })
 }
 
-export function createPart(shape: PartShape, x: number, z: number, existing: Part[]): Part {
+export function createPart(
+  shape: PartShape,
+  x: number,
+  z: number,
+  existing: Part[],
+  /** The Insert tool's last size, colour and material, if the place has any. */
+  look?: Pick<InsertSettings, 'size' | 'color' | 'material'>,
+): Part {
   const spec = getSpec(shape)
+  const size = look?.size ?? spec.size
   return {
     id: createId(),
     name: nextName(shape, existing),
     shape,
     // The part rests on the ground: its centre sits half a part above it.
-    position: [x, spec.size[1] / 2, z],
-    size: [spec.size[0], spec.size[1], spec.size[2]],
+    position: [x, size[1] / 2, z],
+    size: [size[0], size[1], size[2]],
     rotation: [0, 0, 0],
-    color: spec.color,
-    material: 'SmoothPlastic',
+    color: look?.color ?? spec.color,
+    material: look?.material ?? 'SmoothPlastic',
   }
 }
 

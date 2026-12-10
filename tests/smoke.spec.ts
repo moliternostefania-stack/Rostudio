@@ -348,6 +348,116 @@ test('insert, select, nudge, typed size, undo/redo and delete', async ({ page })
   await expect.poll(async () => (await savedParts(page)).length).toBe(1)
 })
 
+test('Insert starts from the last shape, size, colour and material used in the place', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /New place/ }).click()
+  await page.getByRole('button', { name: /^Baseplate/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+
+  // A fresh place starts from the block's own size, colour and material.
+  const sheet = page.locator('.sheet')
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await expect(sheet.getByLabel('Insert width')).toHaveValue('4')
+  await expect(sheet.getByRole('button', { name: /^Block/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+
+  // Pick a wedge 8 studs wide, bright red and Neon, then drop it on the plate.
+  await sheet.getByLabel('Insert width').fill('8')
+  await sheet.getByRole('button', { name: 'Bright red' }).click()
+  await sheet.getByRole('button', { name: 'Neon' }).click()
+  await sheet.getByRole('button', { name: /^Wedge/ }).click()
+  await page.mouse.click(240, 430)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(1)
+
+  const [first] = await savedParts(page)
+  expect(first.shape).toBe('wedge')
+  expect(first.size).toEqual([8, 4, 4])
+  expect(first.color).toBe('#c4281c')
+  expect(first.material).toBe('Neon')
+
+  // The next insert opens with the same shape, size, colour and material.
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await expect(sheet.getByLabel('Insert width')).toHaveValue('8')
+  await expect(sheet.getByRole('button', { name: /^Wedge/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(sheet.getByRole('button', { name: 'Bright red' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(sheet.getByRole('button', { name: 'Neon' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+
+  // The place keeps the choice across a reload, and the next part starts from it.
+  await sheet.getByRole('button', { name: 'Cancel' }).click()
+  await page.reload()
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await expect(sheet.getByLabel('Insert width')).toHaveValue('8')
+  await expect(sheet.getByRole('button', { name: /^Wedge/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(sheet.getByRole('button', { name: 'Bright red' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(sheet.getByRole('button', { name: 'Neon' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+
+  await sheet.getByRole('button', { name: /^Wedge/ }).click()
+  await page.mouse.click(300, 470)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+  const [, second] = await savedParts(page)
+  expect(second.shape).toBe('wedge')
+  expect(second.size).toEqual([8, 4, 4])
+  expect(second.color).toBe('#c4281c')
+  expect(second.material).toBe('Neon')
+})
+
+test('the Explorer lists each part with its size and material and filters by search', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Corner wedge/ }).click()
+  await page.mouse.click(300, 470)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+
+  await openPanel(page, 'Explorer')
+  const rows = drawer(page)
+  const search = rows.getByLabel('Search parts')
+  await expect(search).toBeVisible()
+  await expect(rows.getByRole('button', { name: /^Block 1/ })).toContainText(
+    '4 × 4 × 4 studs · Plastic',
+  )
+  await expect(rows.getByRole('button', { name: /^Corner wedge 1/ })).toContainText(
+    '4 × 4 × 4 studs · Plastic',
+  )
+  await expect(rows.getByText('2 parts in the workspace.')).toBeVisible()
+
+  // The search narrows the tree to the shapes, names and materials that match.
+  await search.fill('wedge')
+  await expect(rows.getByRole('button', { name: /^Corner wedge 1/ })).toBeVisible()
+  await expect(rows.getByRole('button', { name: /^Block 1/ })).toHaveCount(0)
+  await expect(rows.getByText('Showing 1 of 2 parts')).toBeVisible()
+
+  await search.fill('wood')
+  await expect(rows.getByText(/No parts match/)).toBeVisible()
+
+  await search.fill('')
+  await expect(rows.getByRole('button', { name: /^Block 1/ })).toBeVisible()
+})
+
 test('a reload keeps the place but starts with empty history', async ({ page }) => {
   await newPlaceWithBlock(page)
   await page.reload()

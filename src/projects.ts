@@ -1,4 +1,5 @@
 import type {
+  InsertSettings,
   McpSettings,
   Part,
   PartMaterial,
@@ -64,10 +65,26 @@ function parseProject(value: unknown): Project | null {
     name: candidate.name,
     template,
     parts,
+    insert: parseInsert(candidate.insert),
     mcp: parseMcp(candidate.mcp),
     updatedAt: candidate.updatedAt,
     thumbnail: typeof candidate.thumbnail === 'string' ? candidate.thumbnail : undefined,
   }
+}
+
+function parseInsert(value: unknown): InsertSettings | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const candidate = value as Record<string, unknown>
+  const shape = candidate.shape as PartShape
+  if (!PART_SHAPES.includes(shape)) return undefined
+  const size = parseVec3(candidate.size)
+  if (!size || size.some((value) => value < 1 || value > 512)) return undefined
+  const material = candidate.material as PartMaterial
+  if (!PART_MATERIALS.includes(material)) return undefined
+  if (typeof candidate.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(candidate.color)) {
+    return undefined
+  }
+  return { shape, size, color: candidate.color, material }
 }
 
 function parseMcp(value: unknown): McpSettings | undefined {
