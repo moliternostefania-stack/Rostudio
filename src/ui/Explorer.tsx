@@ -5,19 +5,27 @@ import { SCRIPT_KINDS, SCRIPT_LABEL } from '../scripts'
 import { TEMPLATE_LABEL } from '../templates'
 import type { Part, PartShape, ScriptItem, ScriptKind, TemplateId, Vec3 } from '../types'
 import {
+  BackpackIcon,
+  ChatIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CubeIcon,
+  DatabaseIcon,
   DuplicateIcon,
   FolderIcon,
+  GlobeIcon,
   LayersIcon,
+  MonitorIcon,
   MoreIcon,
   PART_ICONS,
   PencilIcon,
   PeopleIcon,
+  PlugIcon,
   PlusIcon,
   ScriptIcon,
   SearchIcon,
+  ShieldIcon,
+  SoundIcon,
   SunIcon,
   TrashIcon,
 } from './icons'
@@ -59,6 +67,26 @@ const SHAPE_NOTE: Record<PartShape, string> = {
   wedge: 'Triangle',
   cornerWedge: 'Rounded corner',
 }
+
+/** The services every place has, in the order Roblox Studio lists them. */
+const PLACE_SERVICES: { name: string; Icon: typeof CubeIcon }[] = [
+  { name: 'Players', Icon: PeopleIcon },
+  { name: 'CoreGui', Icon: ShieldIcon },
+  { name: 'Lighting', Icon: SunIcon },
+  { name: 'MaterialService', Icon: CubeIcon },
+  { name: 'PluginGuiService', Icon: PlugIcon },
+  { name: 'ReplicatedFirst', Icon: GlobeIcon },
+  { name: 'ReplicatedStorage', Icon: DatabaseIcon },
+  { name: 'RobloxPluginGuiService', Icon: PlugIcon },
+  { name: 'ServerScriptService', Icon: ScriptIcon },
+  { name: 'ServerStorage', Icon: DatabaseIcon },
+  { name: 'StarterGui', Icon: MonitorIcon },
+  { name: 'StarterPack', Icon: BackpackIcon },
+  { name: 'StarterPlayer', Icon: PeopleIcon },
+  { name: 'Teams', Icon: PeopleIcon },
+  { name: 'SoundService', Icon: SoundIcon },
+  { name: 'TextChatService', Icon: ChatIcon },
+]
 
 /** Whole numbers stay short; a typed size with decimals keeps one place. */
 function sizeText(size: Vec3): string {
@@ -694,20 +722,15 @@ export function Explorer({
         </>
       )}
 
-      <div className="row">
-        <span className="row-chev" />
-        <span className="row-icon">
-          <SunIcon size={16} />
-        </span>
-        <span>Lighting</span>
-      </div>
-      <div className="row">
-        <span className="row-chev" />
-        <span className="row-icon">
-          <PeopleIcon size={16} />
-        </span>
-        <span>Players</span>
-      </div>
+      {PLACE_SERVICES.map(({ name, Icon }) => (
+        <div className="row" key={name}>
+          <span className="row-chev" />
+          <span className="row-icon">
+            <Icon size={16} />
+          </span>
+          <span>{name}</span>
+        </div>
+      ))}
 
       <p className="caption">
         {parts.length === 0 && scripts.length === 0

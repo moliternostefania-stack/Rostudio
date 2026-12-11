@@ -478,6 +478,33 @@ test('the Explorer lists each part with its size and material and filters by sea
   await expect(rows.getByRole('button', { name: /^Block 1/ })).toBeVisible()
 })
 
+test('the Explorer always lists the standard place services', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await openPanel(page, 'Explorer')
+  const rows = drawer(page)
+  for (const name of [
+    'Workspace',
+    'Players',
+    'CoreGui',
+    'Lighting',
+    'MaterialService',
+    'PluginGuiService',
+    'ReplicatedFirst',
+    'ReplicatedStorage',
+    'RobloxPluginGuiService',
+    'ServerScriptService',
+    'ServerStorage',
+    'StarterGui',
+    'StarterPack',
+    'StarterPlayer',
+    'Teams',
+    'SoundService',
+    'TextChatService',
+  ]) {
+    await expect(rows.getByText(name, { exact: true })).toBeVisible()
+  }
+})
+
 test('a part is renamed from its Explorer row, kept with the place and undone in one step', async ({
   page,
 }) => {

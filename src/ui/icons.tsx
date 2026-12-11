@@ -159,6 +159,65 @@ export const CloseIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const ShieldIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z" />
+  </Svg>
+)
+
+export const PlugIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M9 3v5M15 3v5" />
+    <path d="M7 8h10v2a5 5 0 0 1-10 0z" />
+    <path d="M12 15v6" />
+  </Svg>
+)
+
+export const GlobeIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M3.5 12h17" />
+    <path d="M12 3.5c2.4 2.4 3.6 5.4 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.4-3.6-8.5S9.6 5.9 12 3.5z" />
+  </Svg>
+)
+
+export const DatabaseIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <ellipse cx="12" cy="6" rx="7" ry="3" />
+    <path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6" />
+    <path d="M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6" />
+  </Svg>
+)
+
+export const MonitorIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="3.5" y="4.5" width="17" height="12" rx="2" />
+    <path d="M9 20h6M12 16.5V20" />
+  </Svg>
+)
+
+export const BackpackIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M7 9V7a5 5 0 0 1 10 0v2" />
+    <rect x="4.5" y="9" width="15" height="11" rx="2.5" />
+    <path d="M9 13h6M9 16h6" />
+  </Svg>
+)
+
+export const SoundIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4z" />
+    <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />
+  </Svg>
+)
+
+export const ChatIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 5.5h16v10H9l-5 4z" />
+    <path d="M8 9h8M8 12h5" />
+  </Svg>
+)
+
 export const ScriptIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M6 3h8l4 4v14H6z" />
