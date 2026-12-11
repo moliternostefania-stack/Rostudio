@@ -159,6 +159,20 @@ export const CloseIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const ScriptIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M6 3h8l4 4v14H6z" />
+    <path d="M14 3v4h4" />
+    <path d="M9 12h6M9 16h6" />
+  </Svg>
+)
+
+export const FolderIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z" />
+  </Svg>
+)
+
 export const PlusIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M12 5v14M5 12h14" />

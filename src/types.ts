@@ -5,6 +5,17 @@ export type PartShape = 'block' | 'sphere' | 'cylinder' | 'wedge' | 'cornerWedge
 /** The Roblox materials a part can be made of. */
 export type PartMaterial = 'SmoothPlastic' | 'Neon' | 'Glass' | 'Metal' | 'Wood'
 
+/** An Explorer object that has no shape in the viewport. */
+export type ScriptKind = 'Script' | 'LocalScript' | 'ModuleScript' | 'Folder'
+
+export type ScriptItem = {
+  id: string
+  name: string
+  kind: ScriptKind
+  /** The part or script this one sits under in the Explorer. */
+  parentId?: string
+}
+
 /** A point or a size in studs: x, y, z. */
 export type Vec3 = [number, number, number]
 
@@ -47,6 +58,8 @@ export type Project = {
   name: string
   template: TemplateId
   parts: Part[]
+  /** Scripts, local scripts, module scripts and folders in the Explorer. */
+  scripts?: ScriptItem[]
   /** Kept with the place; absent until the first insert is chosen. */
   insert?: InsertSettings
   /** Kept with the place; absent until the MCP tab is filled in. */

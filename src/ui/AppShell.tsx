@@ -7,6 +7,7 @@ import {
   duplicateParts,
   getSpec,
   groupIds,
+  isAncestor,
   nudgePosition,
   nudgeSize,
   partShadow,
@@ -18,6 +19,7 @@ import {
   STUD_GRID,
 } from '../parts'
 import { usePartHistory } from '../history'
+import { createScript, sameScripts, scriptIds } from '../scripts'
 import { TEMPLATE_LABEL } from '../templates'
 import type {
   InsertSettings,
@@ -26,6 +28,8 @@ import type {
   PartMaterial,
   PartShape,
   Project,
+  ScriptItem,
+  ScriptKind,
   Tool,
   Vec3,
 } from '../types'
@@ -91,6 +95,9 @@ export function AppShell({ project, onBack, onChange }: Props) {
     () => project.insert ?? DEFAULT_INSERT,
   )
   const lastInsertRef = useRef(lastInsert)
+  // Scripts live beside the parts in the Explorer and are saved with the place.
+  const [scripts, setScripts] = useState<ScriptItem[]>(() => project.scripts ?? [])
+  const scriptsRef = useRef(scripts)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [tool, setTool] = useState<Tool>('select')
   const [insertShape, setInsertShape] = useState<PartShape | null>(null)
@@ -117,6 +124,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     onChange({
       ...project,
       parts: partsRef.current,
+      scripts: scriptsRef.current,
       insert: lastInsertRef.current,
       mcp: mcpRef.current,
       updatedAt: Date.now(),
@@ -153,20 +161,25 @@ export function AppShell({ project, onBack, onChange }: Props) {
 
   const { canUndo, canRedo, record, undo, redo } = usePartHistory()
 
-  /** Shows a list of parts and saves it with the project. */
-  const applyParts = (next: Part[]) => {
-    partsRef.current = next
-    setParts(next)
+  /** Shows the parts and scripts and saves both with the project. */
+  const applyBoth = (nextParts: Part[], nextScripts: ScriptItem[]) => {
+    partsRef.current = nextParts
+    scriptsRef.current = nextScripts
+    setParts(nextParts)
+    setScripts(nextScripts)
     onChange({
       ...project,
-      parts: next,
+      parts: nextParts,
+      scripts: nextScripts,
       insert: lastInsertRef.current,
       mcp: mcpRef.current,
       updatedAt: Date.now(),
     })
     // A part can disappear under undo, so drop a selection that no longer exists.
-    setSelectedIds((ids) => ids.filter((id) => next.some((part) => part.id === id)))
+    setSelectedIds((ids) => ids.filter((id) => nextParts.some((part) => part.id === id)))
   }
+
+  const applyParts = (next: Part[]) => applyBoth(next, scriptsRef.current)
 
   /** Saves the MCP settings with the place, as one plain edit. */
   const saveMcp = (next: McpSettings) => {
@@ -187,28 +200,43 @@ export function AppShell({ project, onBack, onChange }: Props) {
     onChange({
       ...project,
       parts: partsRef.current,
+      scripts: scriptsRef.current,
       insert: next,
       mcp: mcpRef.current,
       updatedAt: Date.now(),
     })
   }
 
-  /** Applies an edit and remembers what it replaced, so it can be undone. */
-  const commitParts = (next: Part[], tag = 'edit', coalesce = false) => {
-    const previous = partsRef.current
-    if (sameParts(previous, next)) return
-    record(previous, tag, coalesce)
-    applyParts(next)
+  /** Applies a parts and scripts edit as one history step. */
+  const commitPlace = (
+    nextParts: Part[],
+    nextScripts: ScriptItem[],
+    tag = 'edit',
+    coalesce = false,
+  ) => {
+    const previousParts = partsRef.current
+    const previousScripts = scriptsRef.current
+    if (sameParts(previousParts, nextParts) && sameScripts(previousScripts, nextScripts)) return
+    record(previousParts, previousScripts, tag, coalesce)
+    applyBoth(nextParts, nextScripts)
   }
 
+  /** Applies an edit and remembers what it replaced, so it can be undone. */
+  const commitParts = (next: Part[], tag = 'edit', coalesce = false) =>
+    commitPlace(next, scriptsRef.current, tag, coalesce)
+
+  /** The same for an Explorer script edit, such as add, rename or delete. */
+  const commitScripts = (next: ScriptItem[], tag = 'edit') =>
+    commitPlace(partsRef.current, next, tag)
+
   const undoEdit = () => {
-    const previous = undo(partsRef.current)
-    if (previous) applyParts(previous)
+    const previous = undo(partsRef.current, scriptsRef.current)
+    if (previous) applyBoth(previous.parts, previous.scripts)
   }
 
   const redoEdit = () => {
-    const next = redo(partsRef.current)
-    if (next) applyParts(next)
+    const next = redo(partsRef.current, scriptsRef.current)
+    if (next) applyBoth(next.parts, next.scripts)
   }
 
   /** Gives one part a new name, as one undo step. */
@@ -221,18 +249,61 @@ export function AppShell({ project, onBack, onChange }: Props) {
     )
   }
 
-  /** Puts the chosen parts under one parent, as one undo step. */
+  /**
+   * Puts the chosen parts under one parent, as one undo step. A parent keeps
+   * its own parent, so groups can sit inside groups at any depth.
+   */
   const parentParts = (parentId: string, ids: string[]) => {
-    const childIds = ids.filter((id) => id !== parentId)
+    // A part cannot go under its own descendant: that loop would never end.
+    const childIds = ids.filter(
+      (id) => id !== parentId && !isAncestor(partsRef.current, id, parentId),
+    )
     if (childIds.length === 0) return
     commitParts(
-      partsRef.current.map((part) => {
-        if (part.id === parentId) {
-          return part.parentId ? { ...part, parentId: undefined } : part
-        }
-        return childIds.includes(part.id) ? { ...part, parentId } : part
-      }),
+      partsRef.current.map((part) =>
+        childIds.includes(part.id) ? { ...part, parentId } : part,
+      ),
       'group',
+    )
+  }
+
+  /** Lifts a part's children one level, as one undo step. */
+  const ungroupPart = (id: string) => {
+    const parent = partsRef.current.find((part) => part.id === id)
+    if (!parent) return
+    commitParts(
+      partsRef.current.map((part) =>
+        part.parentId === id ? { ...part, parentId: parent.parentId } : part,
+      ),
+      'ungroup',
+    )
+  }
+
+  /** Adds a script, local script, module script or folder, as one undo step. */
+  const addScript = (kind: ScriptKind, parentId?: string) => {
+    const next = [...scriptsRef.current, createScript(kind, scriptsRef.current, parentId)]
+    commitScripts(next, 'script')
+  }
+
+  /** Gives one script a new name, as one undo step. */
+  const renameScript = (id: string, name: string) => {
+    const trimmed = name.trim()
+    if (trimmed === '') return
+    commitScripts(
+      scriptsRef.current.map((script) =>
+        script.id === id ? { ...script, name: trimmed } : script,
+      ),
+      'rename',
+    )
+  }
+
+  /** Takes a script and the scripts under it away, as one undo step. */
+  const deleteScript = (id: string) => {
+    const gone = new Set(scriptIds(scriptsRef.current, [id]))
+    if (gone.size === 0) return
+    commitScripts(
+      scriptsRef.current.filter((script) => !gone.has(script.id)),
+      'delete',
     )
   }
 
@@ -259,11 +330,26 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const deleteSome = (ids: string[]) => {
     if (ids.length === 0) return
     const targets = groupIds(partsRef.current, ids)
-    commitParts(
-      partsRef.current.filter((part) => !targets.includes(part.id)),
+    const gone = new Set(targets)
+    const parents = new Map(partsRef.current.map((part) => [part.id, part.parentId]))
+    /** The nearest ancestor that is not going away. */
+    const survivor = (parentId?: string): string | undefined => {
+      let cursor = parentId
+      while (cursor && gone.has(cursor)) cursor = parents.get(cursor)
+      return cursor
+    }
+    // Scripts under a deleted part move up instead of pointing at a missing row.
+    const nextScripts = scriptsRef.current.map((script) =>
+      script.parentId && gone.has(script.parentId)
+        ? { ...script, parentId: survivor(script.parentId) }
+        : script,
+    )
+    commitPlace(
+      partsRef.current.filter((part) => !gone.has(part.id)),
+      nextScripts,
       'delete',
     )
-    setSelectedIds((current) => current.filter((id) => !targets.includes(id)))
+    setSelectedIds((current) => current.filter((id) => !gone.has(id)))
   }
 
   /** Taps replace the selection, unless multi-select is on. */
@@ -316,7 +402,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     const next = partsRef.current.map((part) => edited.get(part.id) ?? part)
     if (sameParts(partsRef.current, next)) return
     if (!gizmoRecorded.current) {
-      record(partsRef.current, 'gizmo')
+      record(partsRef.current, scriptsRef.current, 'gizmo')
       gizmoRecorded.current = true
     }
     applyParts(next)
@@ -712,14 +798,20 @@ export function AppShell({ project, onBack, onChange }: Props) {
                   <Explorer
                     template={project.template}
                     parts={parts}
+                    scripts={scripts}
                     selectedIds={selectedIds}
                     multi={multi}
                     onSelect={selectPart}
                     onRename={renamePart}
                     onMakeParent={parentParts}
+                    onUngroup={ungroupPart}
                     onShape={shapeParts}
                     onDuplicate={duplicateSome}
                     onDelete={deleteSome}
+                    onAddPart={() => setInsertOpen(true)}
+                    onAddScript={addScript}
+                    onRenameScript={renameScript}
+                    onDeleteScript={deleteScript}
                   />
                 ) : panel === 'mcp' ? (
                   <McpPanel settings={mcp} onChange={saveMcp} />

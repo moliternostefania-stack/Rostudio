@@ -1,18 +1,22 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent } from 'react'
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { PART_SPECS, getMaterial, getSpec } from '../parts'
+import { SCRIPT_KINDS, SCRIPT_LABEL } from '../scripts'
 import { TEMPLATE_LABEL } from '../templates'
-import type { Part, PartShape, TemplateId, Vec3 } from '../types'
+import type { Part, PartShape, ScriptItem, ScriptKind, TemplateId, Vec3 } from '../types'
 import {
   ChevronDownIcon,
   ChevronRightIcon,
   CubeIcon,
   DuplicateIcon,
+  FolderIcon,
   LayersIcon,
   MoreIcon,
   PART_ICONS,
   PencilIcon,
   PeopleIcon,
+  PlusIcon,
+  ScriptIcon,
   SearchIcon,
   SunIcon,
   TrashIcon,
@@ -21,6 +25,7 @@ import {
 type Props = {
   template: TemplateId
   parts: Part[]
+  scripts: ScriptItem[]
   selectedIds: string[]
   /** Taps grow the selection instead of replacing it. */
   multi: boolean
@@ -29,10 +34,18 @@ type Props = {
   onRename: (id: string, name: string) => void
   /** Puts the chosen parts under one parent; saved as one undo step. */
   onMakeParent: (parentId: string, ids: string[]) => void
+  /** Lifts a part's children one level; saved as one undo step. */
+  onUngroup: (id: string) => void
   /** Fills every chosen part with a shape (the menu's Shape submenu). */
   onShape: (ids: string[], shape: PartShape) => void
   onDuplicate: (ids: string[]) => void
   onDelete: (ids: string[]) => void
+  /** Opens the normal insert sheet, so a part lands in the viewport. */
+  onAddPart: () => void
+  /** Adds a script, local script, module script or folder under the chosen item. */
+  onAddScript: (kind: ScriptKind, parentId?: string) => void
+  onRenameScript: (id: string, name: string) => void
+  onDeleteScript: (id: string) => void
 }
 
 /** How long a finger rests on a row before its menu opens. */
@@ -55,19 +68,32 @@ function sizeText(size: Vec3): string {
 export function Explorer({
   template,
   parts,
+  scripts,
   selectedIds,
   multi,
   onSelect,
   onRename,
   onMakeParent,
+  onUngroup,
   onShape,
   onDuplicate,
   onDelete,
+  onAddPart,
+  onAddScript,
+  onRenameScript,
+  onDeleteScript,
 }: Props) {
   const [query, setQuery] = useState('')
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [shapeOpen, setShapeOpen] = useState(false)
-  const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null)
+  const [addOpen, setAddOpen] = useState(false)
+  /** The script row last tapped; the + menu adds new scripts under it. */
+  const [activeScriptId, setActiveScriptId] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<{
+    id: string
+    draft: string
+    script: boolean
+  } | null>(null)
   /** A press that becomes a hold must not also select the row on release. */
   const hold = useRef<{ timer: number; x: number; y: number } | null>(null)
   const swallowClick = useRef(false)
@@ -79,23 +105,47 @@ export function Explorer({
 
   useEffect(() => cancelHold, [])
 
+  // A part picked in the viewport takes over from a script row just clicked.
+  useEffect(() => {
+    if (selectedIds.length > 0) setActiveScriptId(null)
+  }, [selectedIds])
+
   const needle = query.trim().toLowerCase()
-  const shown = needle
+  const shownParts = needle
     ? parts.filter((part) =>
         `${part.name} ${getSpec(part.shape).label} ${part.material} ${getMaterial(part.material).label}`
           .toLowerCase()
           .includes(needle),
       )
     : parts
+  const shownScripts = needle
+    ? scripts.filter((script) =>
+        `${script.name} ${SCRIPT_LABEL[script.kind]}`.toLowerCase().includes(needle),
+      )
+    : scripts
   const selected = selectedIds.length
-  const shownIds = new Set(shown.map((part) => part.id))
+  const presentIds = new Set([
+    ...shownParts.map((part) => part.id),
+    ...shownScripts.map((script) => script.id),
+  ])
   /** A child whose parent is filtered out shows at the top, so search never hides it. */
-  const roots = shown.filter((part) => !part.parentId || !shownIds.has(part.parentId))
-  const childrenOf = (id: string) => shown.filter((part) => part.parentId === id)
+  const partRoots = shownParts.filter((part) => !part.parentId || !presentIds.has(part.parentId))
+  const scriptRoots = shownScripts.filter(
+    (script) => !script.parentId || !presentIds.has(script.parentId),
+  )
+  /** The item the + menu adds under: the clicked script, or the one selected part. */
+  const addTargetId =
+    activeScriptId ?? (selectedIds.length === 1 ? selectedIds[0] : undefined)
+  const addTarget = addTargetId
+    ? [...parts, ...scripts].find((item) => item.id === addTargetId)
+    : undefined
+  /** Stops a stray loop in saved data from drawing the same row twice. */
+  const rendered = new Set<string>()
 
   const openMenu = (id: string) => {
     setMenuFor(id)
     setShapeOpen(false)
+    setAddOpen(false)
     setRenaming(null)
   }
 
@@ -131,58 +181,89 @@ export function Explorer({
     if (!renaming) return
     const name = renaming.draft.trim()
     if (name === '') return
-    onRename(renaming.id, name)
+    if (renaming.script) onRenameScript(renaming.id, name)
+    else onRename(renaming.id, name)
     setRenaming(null)
   }
 
-  const renderEntry = (part: Part) => {
+  /** The field a part or script row becomes while its name is edited. */
+  function renderRenameForm() {
+    if (!renaming) return null
+    return (
+      <form
+        className="row child rename-row"
+        onSubmit={(event) => {
+          event.preventDefault()
+          saveRename()
+        }}
+      >
+        <input
+          className="rename-field"
+          aria-label={renaming.script ? 'Script name' : 'Part name'}
+          value={renaming.draft}
+          maxLength={48}
+          autoFocus
+          onChange={(event) =>
+            setRenaming({
+              id: renaming.id,
+              draft: event.target.value,
+              script: renaming.script,
+            })
+          }
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              setRenaming(null)
+            }
+          }}
+        />
+        <button
+          type="submit"
+          className="rename-save"
+          aria-label="Save name"
+          disabled={renaming.draft.trim() === ''}
+        >
+          ✓
+        </button>
+        <button
+          type="button"
+          className="rename-cancel"
+          aria-label="Cancel rename"
+          onClick={() => setRenaming(null)}
+        >
+          ×
+        </button>
+      </form>
+    )
+  }
+
+  /** The rows under one part or script, at any depth. */
+  function childrenUnder(id: string): ReactNode[] {
+    return [
+      ...shownParts
+        .filter((part) => part.parentId === id && !rendered.has(part.id))
+        .map((part) => renderPart(part)),
+      ...shownScripts
+        .filter((script) => script.parentId === id && !rendered.has(script.id))
+        .map((script) => renderScript(script)),
+    ]
+  }
+
+  function renderPart(part: Part): ReactNode {
+    if (rendered.has(part.id)) return null
+    rendered.add(part.id)
     const Icon = PART_ICONS[part.shape]
     const chosen = selectedIds.includes(part.id)
     /** Two or more selected parts are filled together from one row's menu. */
     const targets = chosen && selectedIds.length > 1 ? selectedIds : [part.id]
     const current = getSpec(part.shape)
-    const editing = renaming?.id === part.id
+    const editing = renaming?.id === part.id && !renaming.script
+    const hasChildren = parts.some((child) => child.parentId === part.id)
+    const kids = childrenUnder(part.id)
     return (
       <div className="part-entry" key={part.id}>
-        {renaming?.id === part.id ? (
-          <form
-            className="row child rename-row"
-            onSubmit={(event) => {
-              event.preventDefault()
-              saveRename()
-            }}
-          >
-            <input
-              className="rename-field"
-              aria-label="Part name"
-              value={renaming.draft}
-              maxLength={48}
-              autoFocus
-              onChange={(event) => setRenaming({ id: part.id, draft: event.target.value })}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  setRenaming(null)
-                }
-              }}
-            />
-            <button
-              type="submit"
-              className="rename-save"
-              aria-label="Save name"
-              disabled={renaming.draft.trim() === ''}
-            >
-              ✓
-            </button>
-            <button
-              type="button"
-              className="rename-cancel"
-              aria-label="Cancel rename"
-              onClick={() => setRenaming(null)}
-            >
-              ×
-            </button>
-          </form>
+        {editing ? (
+          renderRenameForm()
         ) : (
           <div className="part-row">
             <button
@@ -199,6 +280,8 @@ export function Explorer({
                   setShapeOpen(false)
                   return
                 }
+                setActiveScriptId(null)
+                setAddOpen(false)
                 onSelect(part.id, multi)
               }}
               onPointerDown={(event) => startHold(event, part.id)}
@@ -246,7 +329,7 @@ export function Explorer({
               onClick={() => {
                 setMenuFor(null)
                 setShapeOpen(false)
-                setRenaming({ id: part.id, draft: part.name })
+                setRenaming({ id: part.id, draft: part.name, script: false })
               }}
             >
               <span className="part-menu-key">
@@ -269,6 +352,23 @@ export function Explorer({
                   <LayersIcon size={15} />
                 </span>
                 <span className="part-menu-label">Make Parent</span>
+              </button>
+            )}
+
+            {hasChildren && (
+              <button
+                type="button"
+                className="part-menu-item"
+                onClick={() => {
+                  onUngroup(part.id)
+                  setMenuFor(null)
+                  setShapeOpen(false)
+                }}
+              >
+                <span className="part-menu-key">
+                  <LayersIcon size={15} />
+                </span>
+                <span className="part-menu-label">Ungroup</span>
               </button>
             )}
 
@@ -354,6 +454,113 @@ export function Explorer({
             </button>
           </div>
         )}
+
+        {kids.length > 0 && (
+          <div className="part-children" role="group" aria-label={`Children of ${part.name}`}>
+            {kids}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  function renderScript(script: ScriptItem): ReactNode {
+    if (rendered.has(script.id)) return null
+    rendered.add(script.id)
+    const Icon = script.kind === 'Folder' ? FolderIcon : ScriptIcon
+    const editing = renaming?.id === script.id && renaming.script
+    const kids = childrenUnder(script.id)
+    return (
+      <div className="part-entry" key={script.id}>
+        {editing ? (
+          renderRenameForm()
+        ) : (
+          <div className="part-row">
+            <button
+              type="button"
+              className="row child row-btn part-select"
+              aria-label={script.name}
+              aria-pressed={activeScriptId === script.id}
+              onClick={() => {
+                if (swallowClick.current) {
+                  swallowClick.current = false
+                  return
+                }
+                if (menuFor === script.id) {
+                  setMenuFor(null)
+                  return
+                }
+                setAddOpen(false)
+                setActiveScriptId(script.id)
+                onSelect(null, false)
+              }}
+              onPointerDown={(event) => startHold(event, script.id)}
+              onPointerMove={moveHold}
+              onPointerUp={cancelHold}
+              onPointerLeave={cancelHold}
+              onPointerCancel={cancelHold}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                openMenu(script.id)
+              }}
+            >
+              <span className="row-icon">
+                <Icon size={16} />
+              </span>
+              <span className="row-main">
+                <span className="row-name">{script.name}</span>
+                <span className="row-meta">{SCRIPT_LABEL[script.kind]}</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="row-more"
+              aria-label={`Actions for ${script.name}`}
+              aria-expanded={menuFor === script.id}
+              onClick={() => toggleMenu(script.id)}
+            >
+              <MoreIcon size={16} />
+            </button>
+          </div>
+        )}
+
+        {!editing && menuFor === script.id && (
+          <div className="part-menu" role="group" aria-label={`Actions for ${script.name}`}>
+            <button
+              type="button"
+              className="part-menu-item"
+              onClick={() => {
+                setMenuFor(null)
+                setRenaming({ id: script.id, draft: script.name, script: true })
+              }}
+            >
+              <span className="part-menu-key">
+                <PencilIcon size={15} />
+              </span>
+              <span className="part-menu-label">Rename</span>
+            </button>
+
+            <button
+              type="button"
+              className="part-menu-item danger"
+              onClick={() => {
+                onDeleteScript(script.id)
+                setMenuFor(null)
+              }}
+            >
+              <span className="part-menu-key">
+                <TrashIcon size={15} />
+              </span>
+              <span className="part-menu-label">Delete</span>
+            </button>
+          </div>
+        )}
+
+        {kids.length > 0 && (
+          <div className="part-children" role="group" aria-label={`Children of ${script.name}`}>
+            {kids}
+          </div>
+        )}
       </div>
     )
   }
@@ -389,7 +596,60 @@ export function Explorer({
           <LayersIcon size={16} />
         </span>
         <span>Workspace</span>
+        <button
+          type="button"
+          className="tree-add"
+          aria-label="Add object"
+          aria-expanded={addOpen}
+          onClick={() => {
+            setAddOpen((on) => !on)
+            setMenuFor(null)
+            setShapeOpen(false)
+          }}
+        >
+          <PlusIcon size={16} />
+        </button>
       </div>
+
+      {addOpen && (
+        <div className="part-menu add-menu" role="group" aria-label="Add object">
+          <p className="part-menu-note">
+            {addTarget ? `Add under ${addTarget.name}` : 'Add at the top level'}
+          </p>
+          <button
+            type="button"
+            className="part-menu-item"
+            onClick={() => {
+              setAddOpen(false)
+              onAddPart()
+            }}
+          >
+            <span className="part-menu-key">
+              <CubeIcon size={15} />
+            </span>
+            <span className="part-menu-label">Part</span>
+          </button>
+          {SCRIPT_KINDS.map((kind) => {
+            const Icon = kind === 'Folder' ? FolderIcon : ScriptIcon
+            return (
+              <button
+                key={kind}
+                type="button"
+                className="part-menu-item"
+                onClick={() => {
+                  onAddScript(kind, addTarget?.id)
+                  setAddOpen(false)
+                }}
+              >
+                <span className="part-menu-key">
+                  <Icon size={15} />
+                </span>
+                <span className="part-menu-label">{SCRIPT_LABEL[kind]}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       {template !== 'empty' && (
         <div className="row child">
@@ -412,25 +672,27 @@ export function Explorer({
         <span className="row-count">{parts.length}</span>
       </div>
 
-      {roots.map((part) => {
-        const kids = childrenOf(part.id)
-        return (
-          <Fragment key={part.id}>
-            {renderEntry(part)}
-            {kids.length > 0 && (
-              <div
-                className="part-children"
-                role="group"
-                aria-label={`Children of ${part.name}`}
-              >
-                {kids.map((child) => (
-                  <Fragment key={child.id}>{renderEntry(child)}</Fragment>
-                ))}
-              </div>
-            )}
-          </Fragment>
-        )
-      })}
+      {partRoots.map((part) => (
+        <Fragment key={part.id}>{renderPart(part)}</Fragment>
+      ))}
+
+      {scriptRoots.length > 0 && (
+        <>
+          <div className="row tree-group">
+            <span className="row-chev">
+              <ChevronDownIcon size={14} />
+            </span>
+            <span className="row-icon">
+              <ScriptIcon size={16} />
+            </span>
+            <span>Scripts</span>
+            <span className="row-count">{scriptRoots.length}</span>
+          </div>
+          {scriptRoots.map((script) => (
+            <Fragment key={script.id}>{renderScript(script)}</Fragment>
+          ))}
+        </>
+      )}
 
       <div className="row">
         <span className="row-chev" />
@@ -448,15 +710,21 @@ export function Explorer({
       </div>
 
       <p className="caption">
-        {parts.length === 0
+        {parts.length === 0 && scripts.length === 0
           ? 'No parts yet. Use Insert to add a block, sphere, cylinder, wedge or corner wedge.'
           : needle !== ''
-            ? shown.length === 0
+            ? shownParts.length === 0 && shownScripts.length === 0
               ? `No parts match “${query.trim()}”.`
-              : `Showing ${shown.length} of ${parts.length} parts${selected > 0 ? ` · ${selected} selected` : ''}`
+              : `Showing ${shownParts.length} of ${parts.length} parts${
+                  scripts.length > 0
+                    ? ` · ${shownScripts.length} of ${scripts.length} scripts`
+                    : ''
+                }${selected > 0 ? ` · ${selected} selected` : ''}`
             : `${parts.length} ${parts.length === 1 ? 'part' : 'parts'} in the workspace.${
-                selected > 0 ? ` ${selected} selected.` : ''
-              }`}
+                scripts.length > 0
+                  ? ` ${scripts.length} ${scripts.length === 1 ? 'script' : 'scripts'}.`
+                  : ''
+              }${selected > 0 ? ` ${selected} selected.` : ''}`}
       </p>
     </div>
   )

@@ -421,6 +421,24 @@ button {
   letter-spacing: 0.04em;
 }
 
+/* The + that adds a part, script or folder under the clicked row. */
+.tree-add {
+  width: 30px;
+  height: 30px;
+  margin: -5px -6px -5px auto;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.tree-add:active,
+.tree-add[aria-expanded='true'] {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
 .row-count {
   margin-left: auto;
   padding: 0 4px;

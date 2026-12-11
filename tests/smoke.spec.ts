@@ -25,6 +25,13 @@ type StoredPart = {
   material: string
 }
 
+type StoredScript = {
+  id: string
+  name: string
+  kind: string
+  parentId?: string
+}
+
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo' })
 const redo = (page: Page) => page.getByRole('button', { name: 'Redo' })
 const drawer = (page: Page) => page.locator('aside.drawer')
@@ -35,6 +42,15 @@ async function savedParts(page: Page): Promise<StoredPart[]> {
     const raw = localStorage.getItem('rostudio.projects.v1')
     const projects = raw ? (JSON.parse(raw) as { parts: StoredPart[] }[]) : []
     return projects[0]?.parts ?? []
+  })
+}
+
+/** The scripts the place saved beside its parts. */
+async function savedScripts(page: Page): Promise<StoredScript[]> {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem('rostudio.projects.v1')
+    const projects = raw ? (JSON.parse(raw) as { scripts?: StoredScript[] }[]) : []
+    return projects[0]?.scripts ?? []
   })
 }
 
@@ -627,6 +643,167 @@ test('selected parts group under one parent and shape, duplicate and delete act 
   await page.getByRole('button', { name: /^Place 1/ }).click()
   await openPanel(page, 'Explorer')
   await expect(drawer(page).getByRole('group', { name: 'Children of Block 1' })).toBeVisible()
+})
+
+test('a grouped part keeps its own children visible at any depth, and Ungroup lifts them one level', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+  await page.mouse.click(300, 470)
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+  await page.mouse.click(330, 440)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(3)
+
+  // Block 2 becomes the parent of Block 3.
+  await openPanel(page, 'Explorer')
+  const rows = drawer(page)
+  await rows.getByRole('button', { name: /^Block 2/ }).click()
+  await closePanel(page)
+  await page.getByRole('button', { name: 'Multi' }).click()
+  await openPanel(page, 'Explorer')
+  await rows.getByRole('button', { name: /^Block 3/ }).click()
+  await rows.getByRole('button', { name: 'Actions for Block 2' }).click()
+  const menu = rows.getByRole('group', { name: 'Actions for Block 2' })
+  await menu.getByRole('button', { name: 'Make Parent', exact: true }).click()
+  await expect(rows.getByRole('group', { name: 'Children of Block 2' })).toBeVisible()
+
+  // The part with a child becomes a child itself: the grandchild must stay visible.
+  await rows.getByRole('button', { name: /^Block 3/ }).click()
+  await rows.getByRole('button', { name: /^Block 1/ }).click()
+  await rows.getByRole('button', { name: 'Actions for Block 1' }).click()
+  await rows
+    .getByRole('group', { name: 'Actions for Block 1' })
+    .getByRole('button', { name: 'Make Parent', exact: true })
+    .click()
+
+  const firstLevel = rows.getByRole('group', { name: 'Children of Block 1' })
+  await expect(firstLevel.getByRole('button', { name: /^Block 2/ })).toBeVisible()
+  const secondLevel = firstLevel.getByRole('group', { name: 'Children of Block 2' })
+  await expect(secondLevel.getByRole('button', { name: /^Block 3/ })).toBeVisible()
+
+  const links = await savedParts(page)
+  const block1 = links.find((part) => part.name === 'Block 1')
+  const block2 = links.find((part) => part.name === 'Block 2')
+  const block3 = links.find((part) => part.name === 'Block 3')
+  expect(block2?.parentId).toBe(block1?.id)
+  expect(block3?.parentId).toBe(block2?.id)
+
+  // Ungroup on Block 2 lifts Block 3 to Block 1, as one undo step.
+  await rows.getByRole('button', { name: 'Actions for Block 2' }).click()
+  await rows
+    .getByRole('group', { name: 'Actions for Block 2' })
+    .getByRole('button', { name: 'Ungroup', exact: true })
+    .click()
+  await expect
+    .poll(async () => (await savedParts(page)).find((part) => part.name === 'Block 3')?.parentId)
+    .toBe(block1?.id)
+  await expect(firstLevel.getByRole('group', { name: 'Children of Block 2' })).toHaveCount(0)
+  await expect(firstLevel.getByRole('button', { name: /^Block 3/ })).toBeVisible()
+
+  await undo(page).click()
+  await expect
+    .poll(async () => (await savedParts(page)).find((part) => part.name === 'Block 3')?.parentId)
+    .toBe(block2?.id)
+  await expect(firstLevel.getByRole('group', { name: 'Children of Block 2' })).toBeVisible()
+})
+
+test('the Explorer plus menu adds scripts, local scripts and parts under the clicked item', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  await openPanel(page, 'Explorer')
+  const rows = drawer(page)
+  await rows.getByRole('button', { name: /^Block 1/ }).click()
+
+  const addMenu = rows.getByRole('group', { name: 'Add object' })
+  await rows.getByRole('button', { name: 'Add object' }).click()
+  await expect(addMenu.getByRole('button', { name: 'Part', exact: true })).toBeVisible()
+  await expect(addMenu.getByRole('button', { name: 'Script', exact: true })).toBeVisible()
+  await expect(addMenu.getByRole('button', { name: 'Local Script', exact: true })).toBeVisible()
+  await expect(addMenu.getByRole('button', { name: 'Module Script', exact: true })).toBeVisible()
+
+  // A script goes under the part that was clicked, and the place keeps it there.
+  await addMenu.getByRole('button', { name: 'Script', exact: true }).click()
+  const group = rows.getByRole('group', { name: 'Children of Block 1' })
+  await expect(group.getByRole('button', { name: 'Script', exact: true })).toBeVisible()
+  let scripts = await savedScripts(page)
+  expect(scripts).toHaveLength(1)
+  expect(scripts[0]).toMatchObject({ name: 'Script', kind: 'Script' })
+  expect(scripts[0].parentId).toBe((await savedParts(page))[0].id)
+
+  // A local script goes under the same part.
+  await rows.getByRole('button', { name: 'Add object' }).click()
+  await addMenu.getByRole('button', { name: 'Local Script', exact: true }).click()
+  await expect(group.getByRole('button', { name: 'Local Script', exact: true })).toBeVisible()
+  expect((await savedScripts(page)).map((script) => script.kind)).toEqual([
+    'Script',
+    'LocalScript',
+  ])
+
+  // A script can be clicked and then hold a module script of its own.
+  await group.getByRole('button', { name: 'Script', exact: true }).click()
+  await rows.getByRole('button', { name: 'Add object' }).click()
+  await addMenu.getByRole('button', { name: 'Module Script', exact: true }).click()
+  const scriptGroup = group.getByRole('group', { name: 'Children of Script' })
+  await expect(scriptGroup.getByRole('button', { name: 'Module Script', exact: true })).toBeVisible()
+  scripts = await savedScripts(page)
+  const script = scripts.find((item) => item.kind === 'Script')
+  const moduleScript = scripts.find((item) => item.kind === 'ModuleScript')
+  expect(moduleScript?.parentId).toBe(script?.id)
+
+  // Rename is one undoable step.
+  await rows.getByRole('button', { name: 'Actions for Script' }).click()
+  await rows
+    .getByRole('group', { name: 'Actions for Script' })
+    .getByRole('button', { name: 'Rename', exact: true })
+    .click()
+  const field = rows.getByLabel('Script name')
+  await field.fill('Door code')
+  await field.press('Enter')
+  await expect(group.getByRole('button', { name: 'Door code', exact: true })).toBeVisible()
+  await expect
+    .poll(async () => (await savedScripts(page)).find((item) => item.id === script?.id)?.name)
+    .toBe('Door code')
+  await undo(page).click()
+  await expect
+    .poll(async () => (await savedScripts(page)).find((item) => item.id === script?.id)?.name)
+    .toBe('Script')
+  await redo(page).click()
+
+  // Delete takes the script and its module together, and undo puts both back.
+  await rows.getByRole('button', { name: 'Actions for Door code' }).click()
+  await rows
+    .getByRole('group', { name: 'Actions for Door code' })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click()
+  await expect.poll(async () => (await savedScripts(page)).length).toBe(1)
+  await undo(page).click()
+  await expect.poll(async () => (await savedScripts(page)).length).toBe(3)
+
+  // Part in the plus menu opens the normal insert sheet and adds at the top level.
+  await rows.getByRole('button', { name: 'Add object' }).click()
+  await addMenu.getByRole('button', { name: 'Part', exact: true }).click()
+  const sheet = page.locator('.sheet')
+  await expect(sheet).toBeVisible()
+  await sheet.getByRole('button', { name: /^Block/ }).click()
+  await closePanel(page)
+  await page.mouse.click(260, 440)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+  expect((await savedParts(page)).find((part) => part.name === 'Block 2')?.parentId).toBeUndefined()
+
+  // The place keeps the scripts and their nesting across a reload.
+  await page.reload()
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  await openPanel(page, 'Explorer')
+  await expect(
+    drawer(page)
+      .getByRole('group', { name: 'Children of Block 1' })
+      .getByRole('button', { name: 'Door code', exact: true }),
+  ).toBeVisible()
+  expect((await savedScripts(page)).length).toBe(3)
 })
 
 test('a reload keeps the place but starts with empty history', async ({ page }) => {

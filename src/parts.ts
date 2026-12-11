@@ -218,6 +218,19 @@ export function groupIds(parts: Part[], ids: string[]): string[] {
   return [...chosen]
 }
 
+/** True when `ancestorId` sits above `id`, so a group can never loop on itself. */
+export function isAncestor(parts: Part[], ancestorId: string, id: string): boolean {
+  const seen = new Set<string>()
+  let cursor = parts.find((part) => part.id === id)
+  while (cursor?.parentId && !seen.has(cursor.parentId)) {
+    if (cursor.parentId === ancestorId) return true
+    const parentId = cursor.parentId
+    seen.add(parentId)
+    cursor = parts.find((part) => part.id === parentId)
+  }
+  return false
+}
+
 /** The box around a set of parts, which is where the handles sit for a group. */
 export function boundsOf(parts: Part[]): { centre: Vec3; size: Vec3 } | null {
   if (parts.length === 0) return null

@@ -5,9 +5,12 @@ import type {
   PartMaterial,
   PartShape,
   Project,
+  ScriptItem,
+  ScriptKind,
   TemplateId,
   Vec3,
 } from './types'
+import { SCRIPT_KINDS } from './scripts'
 
 const STORAGE_KEY = 'rostudio.projects.v1'
 const TEMPLATE_IDS: TemplateId[] = ['baseplate', 'flat', 'empty']
@@ -65,11 +68,31 @@ function parseProject(value: unknown): Project | null {
     name: candidate.name,
     template,
     parts,
+    scripts: parseScripts(candidate.scripts),
     insert: parseInsert(candidate.insert),
     mcp: parseMcp(candidate.mcp),
     updatedAt: candidate.updatedAt,
     thumbnail: typeof candidate.thumbnail === 'string' ? candidate.thumbnail : undefined,
   }
+}
+
+function parseScripts(value: unknown): ScriptItem[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    if (typeof entry !== 'object' || entry === null) return []
+    const candidate = entry as Record<string, unknown>
+    if (typeof candidate.id !== 'string' || typeof candidate.name !== 'string') return []
+    const kind = candidate.kind as ScriptKind
+    if (!SCRIPT_KINDS.includes(kind)) return []
+    return [
+      {
+        id: candidate.id,
+        name: candidate.name,
+        kind,
+        parentId: typeof candidate.parentId === 'string' ? candidate.parentId : undefined,
+      },
+    ]
+  })
 }
 
 function parseInsert(value: unknown): InsertSettings | undefined {
