@@ -30,6 +30,7 @@ type StoredScript = {
   name: string
   kind: string
   parentId?: string
+  source?: string
 }
 
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo' })
@@ -503,6 +504,141 @@ test('the Explorer always lists the standard place services', async ({ page }) =
   ]) {
     await expect(rows.getByText(name, { exact: true })).toBeVisible()
   }
+})
+
+test('Parts and Scripts trees sit under the Workspace row', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await openPanel(page, 'Explorer')
+  const rows = drawer(page)
+  const workspace = rows.getByRole('group', { name: 'Children of Workspace' })
+  await expect(workspace).toBeVisible()
+  await expect(workspace.getByText('Parts', { exact: true })).toBeVisible()
+  await expect(workspace.getByRole('button', { name: /^Block 1/ })).toBeVisible()
+
+  // The standard services stay beside Workspace, not inside it.
+  await expect(workspace.getByText('Players', { exact: true })).toHaveCount(0)
+
+  // A script under the selected part sits in the tree under Workspace.
+  await rows.getByRole('button', { name: 'Add object' }).click()
+  await rows
+    .getByRole('group', { name: 'Add object' })
+    .getByRole('button', { name: 'Script', exact: true })
+    .click()
+  const partGroup = workspace.getByRole('group', { name: 'Children of Block 1' })
+  await expect(partGroup.getByRole('button', { name: 'Script', exact: true })).toBeVisible()
+
+  // With no part selected, a script joins a top-level Scripts group under Workspace.
+  await closePanel(page)
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+  await page.mouse.click(330, 230)
+  await openPanel(page, 'Explorer')
+  await rows.getByRole('button', { name: 'Add object' }).click()
+  await rows
+    .getByRole('group', { name: 'Add object' })
+    .getByRole('button', { name: 'Script', exact: true })
+    .click()
+  await expect(workspace.getByText('Scripts', { exact: true })).toBeVisible()
+
+  // Search keeps the trees under Workspace; a script whose part is filtered out moves
+  // to the Scripts group, so it never disappears from the results.
+  await rows.getByLabel('Search parts').fill('script')
+  await expect(workspace.getByText('Scripts', { exact: true })).toBeVisible()
+  await expect(workspace.getByRole('button', { name: /^Script/ })).toHaveCount(2)
+})
+
+test('a script editor lets Studio AI fill the code from a prompt', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await openPanel(page, 'Explorer')
+  const rows = drawer(page)
+  await rows.getByRole('button', { name: /^Block 1/ }).click()
+  await rows.getByRole('button', { name: 'Add object' }).click()
+  await rows
+    .getByRole('group', { name: 'Add object' })
+    .getByRole('button', { name: 'Script', exact: true })
+    .click()
+
+  // The script menu opens its code editor.
+  await rows.getByRole('button', { name: 'Actions for Script' }).click()
+  await rows
+    .getByRole('group', { name: 'Actions for Script' })
+    .getByRole('button', { name: 'Edit code', exact: true })
+    .click()
+  const editor = page.getByRole('dialog', { name: 'Script editor: Script' })
+  await expect(editor).toBeVisible()
+  await expect(editor.getByLabel('Script code')).toHaveValue('')
+
+  // The free Gemini key stays on the device and is asked for once.
+  await editor.getByLabel('Gemini API key').fill('test-key')
+  await editor.getByRole('button', { name: 'Save key' }).click()
+  await expect(editor.getByLabel('Gemini API key')).toHaveCount(0)
+
+  let sent: {
+    systemInstruction?: { parts?: { text?: string }[] }
+    contents?: { parts?: { text?: string }[] }[]
+  } | null = null
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'POST',
+          'access-control-allow-headers': 'content-type,x-goog-api-key',
+        },
+      })
+      return
+    }
+    sent = route.request().postDataJSON()
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify({
+        candidates: [
+          { content: { parts: [{ text: '```lua\nprint("hello")\n```' }] } },
+        ],
+      }),
+    })
+  })
+
+  await editor.getByLabel('Ask Studio AI').fill('print hello')
+  await editor.getByRole('button', { name: 'Do it' }).click()
+  await expect(editor.getByLabel('Script code')).toHaveValue('print("hello")')
+  await expect.poll(async () => (await savedScripts(page))[0]?.source).toBe('print("hello")')
+  expect(sent?.systemInstruction?.parts?.[0]?.text).toContain('Luau')
+  expect(sent?.contents?.[0]?.parts?.[0]?.text).toContain('print hello')
+
+  // The AI fill is one undo step, even after the sheet closes.
+  await editor.getByRole('button', { name: 'Close script' }).click()
+  await expect(editor).toBeHidden()
+  await undo(page).click()
+  await expect.poll(async () => (await savedScripts(page))[0]?.source).toBeUndefined()
+  await redo(page).click()
+  await expect.poll(async () => (await savedScripts(page))[0]?.source).toBe('print("hello")')
+
+  // Typed code saves, and a reload brings it back.
+  await rows.getByRole('button', { name: 'Actions for Script' }).click()
+  await rows
+    .getByRole('group', { name: 'Actions for Script' })
+    .getByRole('button', { name: 'Edit code', exact: true })
+    .click()
+  const again = page.getByRole('dialog', { name: 'Script editor: Script' })
+  await again.getByLabel('Script code').fill('print("edited")')
+  await again.getByRole('button', { name: 'Save script' }).click()
+  await expect(again).toBeHidden()
+  await expect.poll(async () => (await savedScripts(page))[0]?.source).toBe('print("edited")')
+
+  await page.reload()
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  await openPanel(page, 'Explorer')
+  await drawer(page).getByRole('button', { name: 'Actions for Script' }).click()
+  await drawer(page)
+    .getByRole('group', { name: 'Actions for Script' })
+    .getByRole('button', { name: 'Edit code', exact: true })
+    .click()
+  await expect(
+    page.getByRole('dialog', { name: 'Script editor: Script' }).getByLabel('Script code'),
+  ).toHaveValue('print("edited")')
 })
 
 test('a part is renamed from its Explorer row, kept with the place and undone in one step', async ({

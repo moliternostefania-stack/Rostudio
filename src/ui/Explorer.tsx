@@ -54,6 +54,8 @@ type Props = {
   onAddScript: (kind: ScriptKind, parentId?: string) => void
   onRenameScript: (id: string, name: string) => void
   onDeleteScript: (id: string) => void
+  /** Opens the code editor for one script. */
+  onEditScript: (id: string) => void
 }
 
 /** How long a finger rests on a row before its menu opens. */
@@ -110,6 +112,7 @@ export function Explorer({
   onAddScript,
   onRenameScript,
   onDeleteScript,
+  onEditScript,
 }: Props) {
   const [query, setQuery] = useState('')
   const [menuFor, setMenuFor] = useState<string | null>(null)
@@ -559,6 +562,20 @@ export function Explorer({
               className="part-menu-item"
               onClick={() => {
                 setMenuFor(null)
+                onEditScript(script.id)
+              }}
+            >
+              <span className="part-menu-key">
+                <ScriptIcon size={15} />
+              </span>
+              <span className="part-menu-label">Edit code</span>
+            </button>
+
+            <button
+              type="button"
+              className="part-menu-item"
+              onClick={() => {
+                setMenuFor(null)
                 setRenaming({ id: script.id, draft: script.name, script: true })
               }}
             >
@@ -679,6 +696,7 @@ export function Explorer({
         </div>
       )}
 
+      <div className="workspace-children" role="group" aria-label="Children of Workspace">
       {template !== 'empty' && (
         <div className="row child">
           <span className="row-chev" />
@@ -721,6 +739,7 @@ export function Explorer({
           ))}
         </>
       )}
+      </div>
 
       {PLACE_SERVICES.map(({ name, Icon }) => (
         <div className="row" key={name}>

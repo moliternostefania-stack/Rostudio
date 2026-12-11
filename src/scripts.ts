@@ -35,7 +35,8 @@ export function sameScripts(a: ScriptItem[], b: ScriptItem[]): boolean {
       script.id === other.id &&
       script.name === other.name &&
       script.kind === other.kind &&
-      script.parentId === other.parentId
+      script.parentId === other.parentId &&
+      script.source === other.source
     )
   })
 }

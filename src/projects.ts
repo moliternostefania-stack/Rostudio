@@ -90,6 +90,7 @@ function parseScripts(value: unknown): ScriptItem[] {
         name: candidate.name,
         kind,
         parentId: typeof candidate.parentId === 'string' ? candidate.parentId : undefined,
+        source: typeof candidate.source === 'string' ? candidate.source : undefined,
       },
     ]
   })

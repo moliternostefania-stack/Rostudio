@@ -61,6 +61,7 @@ import { McpPanel } from './McpPanel'
 import { PartToolTray } from './PartToolTray'
 import { PropertiesPanel } from './PropertiesPanel'
 import { PublishSheet } from './PublishSheet'
+import { ScriptSheet } from './ScriptSheet'
 import { TopBar } from './TopBar'
 import { ToolRail } from './ToolRail'
 import {
@@ -104,6 +105,8 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const [insertOpen, setInsertOpen] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
+  /** The script whose code editor is open, if any. */
+  const [editingScriptId, setEditingScriptId] = useState<string | null>(null)
   const [multi, setMulti] = useState(false)
   const [clipboardCount, setClipboardCount] = useState(0)
   /** How many parts a live drag would lay; null while no drag is running. */
@@ -116,6 +119,9 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const selectedParts = parts.filter((part) => selectedIds.includes(part.id))
   const selectedPart = selectedParts[0] ?? null
   const moving = tool === 'move' && selectedPart !== null
+  const editingScript = editingScriptId
+    ? (scripts.find((script) => script.id === editingScriptId) ?? null)
+    : null
 
   /** Leaving the place stores it, with a fresh thumbnail for the places list. */
   const leaveRef = useRef<() => void>(() => {})
@@ -138,6 +144,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     if (!Capacitor.isNativePlatform()) return
     let remove: (() => void) | undefined
     void DeviceApp.addListener('backButton', () => {
+      if (editingScriptId) return setEditingScriptId(null)
       if (panel) return setPanel(null)
       if (publishOpen) return setPublishOpen(false)
       if (insertOpen) {
@@ -157,7 +164,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
       remove = () => void listener.remove()
     })
     return () => remove?.()
-  }, [panel, publishOpen, insertOpen, insertShape, tool, selectedIds])
+  }, [editingScriptId, panel, publishOpen, insertOpen, insertShape, tool, selectedIds])
 
   const { canUndo, canRedo, record, undo, redo } = usePartHistory()
 
@@ -294,6 +301,16 @@ export function AppShell({ project, onBack, onChange }: Props) {
         script.id === id ? { ...script, name: trimmed } : script,
       ),
       'rename',
+    )
+  }
+
+  /** Saves the code in a script, as one undo step. */
+  const saveScriptSource = (id: string, source: string) => {
+    const script = scriptsRef.current.find((item) => item.id === id)
+    if (!script || script.source === source) return
+    commitScripts(
+      scriptsRef.current.map((item) => (item.id === id ? { ...item, source } : item)),
+      'code',
     )
   }
 
@@ -812,6 +829,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
                     onAddScript={addScript}
                     onRenameScript={renameScript}
                     onDeleteScript={deleteScript}
+                    onEditScript={setEditingScriptId}
                   />
                 ) : panel === 'mcp' ? (
                   <McpPanel settings={mcp} onChange={saveMcp} />
@@ -878,6 +896,15 @@ export function AppShell({ project, onBack, onChange }: Props) {
           />
         )}
       </div>
+
+      {editingScript && (
+        <ScriptSheet
+          script={editingScript}
+          parts={parts}
+          onSave={saveScriptSource}
+          onClose={() => setEditingScriptId(null)}
+        />
+      )}
 
       {publishOpen && (
         <PublishSheet project={project} onClose={() => setPublishOpen(false)} />

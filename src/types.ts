@@ -14,6 +14,8 @@ export type ScriptItem = {
   kind: ScriptKind
   /** The part or script this one sits under in the Explorer. */
   parentId?: string
+  /** The Luau code, saved with the place. */
+  source?: string
 }
 
 /** A point or a size in studs: x, y, z. */

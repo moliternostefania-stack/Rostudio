@@ -452,9 +452,11 @@ button {
 }
 
 /* Children sit under their parent, joined by a guide line. */
-.part-children {
+.part-children,
+.workspace-children {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   margin-left: 20px;
   padding-left: 4px;
   border-left: 1px solid var(--line);
@@ -784,6 +786,185 @@ button {
 .sheet-actions {
   display: flex;
   gap: 8px;
+}
+
+.scriptsheet .sheet-actions {
+  margin-top: 14px;
+}
+
+/* ---------- script editor and Studio AI ---------- */
+
+.scriptsheet {
+  max-height: min(92vh, 820px);
+}
+
+.scriptsheet-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.scriptsheet-head h2 {
+  margin: 0;
+}
+
+.scriptsheet-head p {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+
+.scriptsheet-head .icon-btn {
+  margin: -6px -8px 0 auto;
+}
+
+.scriptlabel {
+  display: block;
+  margin: 0 0 5px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.code-editor {
+  width: 100%;
+  min-height: 190px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #121418;
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  tab-size: 2;
+  resize: vertical;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.code-editor:focus {
+  border-color: var(--accent);
+}
+
+.ai-box {
+  margin-top: 14px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.ai-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+}
+
+.ai-dot {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.ai-note {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ai-ask {
+  display: flex;
+  gap: 6px;
+}
+
+.ai-ask input,
+.ai-key input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.ai-ask input:focus,
+.ai-key input:focus {
+  border-color: var(--accent);
+}
+
+.ai-do {
+  flex: none;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.ai-do:disabled {
+  opacity: 0.45;
+}
+
+.ai-key {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ai-key-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ai-key button {
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ai-key button:disabled {
+  opacity: 0.45;
+}
+
+.ai-key a {
+  align-self: center;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.ai-change {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-decoration: underline;
 }
 
 .sheet-note {
