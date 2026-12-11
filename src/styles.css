@@ -433,6 +433,15 @@ button {
   flex-direction: column;
 }
 
+/* Children sit under their parent, joined by a guide line. */
+.part-children {
+  display: flex;
+  flex-direction: column;
+  margin-left: 20px;
+  padding-left: 4px;
+  border-left: 1px solid var(--line);
+}
+
 .part-row {
   display: flex;
   align-items: stretch;

@@ -11,6 +11,8 @@ export type Vec3 = [number, number, number]
 export type Part = {
   id: string
   name: string
+  /** The part this one sits under in the Explorer, when it is grouped. */
+  parentId?: string
   shape: PartShape
   /** Centre of the part, in studs. */
   position: Vec3

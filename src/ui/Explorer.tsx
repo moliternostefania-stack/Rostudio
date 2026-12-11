@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { PART_SPECS, getMaterial, getSpec } from '../parts'
 import { TEMPLATE_LABEL } from '../templates'
@@ -27,6 +27,8 @@ type Props = {
   onSelect: (id: string | null, additive: boolean) => void
   /** Gives one part a new name; saved with the place as one undo step. */
   onRename: (id: string, name: string) => void
+  /** Puts the chosen parts under one parent; saved as one undo step. */
+  onMakeParent: (parentId: string, ids: string[]) => void
   /** Fills every chosen part with a shape (the menu's Shape submenu). */
   onShape: (ids: string[], shape: PartShape) => void
   onDuplicate: (ids: string[]) => void
@@ -57,6 +59,7 @@ export function Explorer({
   multi,
   onSelect,
   onRename,
+  onMakeParent,
   onShape,
   onDuplicate,
   onDelete,
@@ -85,6 +88,10 @@ export function Explorer({
       )
     : parts
   const selected = selectedIds.length
+  const shownIds = new Set(shown.map((part) => part.id))
+  /** A child whose parent is filtered out shows at the top, so search never hides it. */
+  const roots = shown.filter((part) => !part.parentId || !shownIds.has(part.parentId))
+  const childrenOf = (id: string) => shown.filter((part) => part.parentId === id)
 
   const openMenu = (id: string) => {
     setMenuFor(id)
@@ -126,6 +133,229 @@ export function Explorer({
     if (name === '') return
     onRename(renaming.id, name)
     setRenaming(null)
+  }
+
+  const renderEntry = (part: Part) => {
+    const Icon = PART_ICONS[part.shape]
+    const chosen = selectedIds.includes(part.id)
+    /** Two or more selected parts are filled together from one row's menu. */
+    const targets = chosen && selectedIds.length > 1 ? selectedIds : [part.id]
+    const current = getSpec(part.shape)
+    const editing = renaming?.id === part.id
+    return (
+      <div className="part-entry" key={part.id}>
+        {renaming?.id === part.id ? (
+          <form
+            className="row child rename-row"
+            onSubmit={(event) => {
+              event.preventDefault()
+              saveRename()
+            }}
+          >
+            <input
+              className="rename-field"
+              aria-label="Part name"
+              value={renaming.draft}
+              maxLength={48}
+              autoFocus
+              onChange={(event) => setRenaming({ id: part.id, draft: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  setRenaming(null)
+                }
+              }}
+            />
+            <button
+              type="submit"
+              className="rename-save"
+              aria-label="Save name"
+              disabled={renaming.draft.trim() === ''}
+            >
+              ✓
+            </button>
+            <button
+              type="button"
+              className="rename-cancel"
+              aria-label="Cancel rename"
+              onClick={() => setRenaming(null)}
+            >
+              ×
+            </button>
+          </form>
+        ) : (
+          <div className="part-row">
+            <button
+              type="button"
+              className="row child row-btn part-select"
+              aria-pressed={chosen}
+              onClick={() => {
+                if (swallowClick.current) {
+                  swallowClick.current = false
+                  return
+                }
+                if (menuFor === part.id) {
+                  setMenuFor(null)
+                  setShapeOpen(false)
+                  return
+                }
+                onSelect(part.id, multi)
+              }}
+              onPointerDown={(event) => startHold(event, part.id)}
+              onPointerMove={moveHold}
+              onPointerUp={cancelHold}
+              onPointerLeave={cancelHold}
+              onPointerCancel={cancelHold}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                openMenu(part.id)
+              }}
+            >
+              <span className="row-icon">
+                <Icon size={16} />
+              </span>
+              <span className="row-main">
+                <span className="row-name">{part.name}</span>
+                <span className="row-meta">
+                  {sizeText(part.size)} studs · {getMaterial(part.material).label}
+                </span>
+              </span>
+              <span className="row-dot" style={{ background: part.color }} />
+            </button>
+            <button
+              type="button"
+              className="row-more"
+              aria-label={`Actions for ${part.name}`}
+              aria-expanded={menuFor === part.id}
+              onClick={() => toggleMenu(part.id)}
+            >
+              <MoreIcon size={16} />
+            </button>
+          </div>
+        )}
+
+        {!editing && menuFor === part.id && (
+          <div className="part-menu" role="group" aria-label={`Actions for ${part.name}`}>
+            {targets.length > 1 && (
+              <p className="part-menu-note">{targets.length} selected parts</p>
+            )}
+
+            <button
+              type="button"
+              className="part-menu-item"
+              onClick={() => {
+                setMenuFor(null)
+                setShapeOpen(false)
+                setRenaming({ id: part.id, draft: part.name })
+              }}
+            >
+              <span className="part-menu-key">
+                <PencilIcon size={15} />
+              </span>
+              <span className="part-menu-label">Rename</span>
+            </button>
+
+            {targets.length > 1 && (
+              <button
+                type="button"
+                className="part-menu-item"
+                onClick={() => {
+                  onMakeParent(part.id, targets)
+                  setMenuFor(null)
+                  setShapeOpen(false)
+                }}
+              >
+                <span className="part-menu-key">
+                  <LayersIcon size={15} />
+                </span>
+                <span className="part-menu-label">Make Parent</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="part-menu-item"
+              aria-expanded={shapeOpen}
+              onClick={() => setShapeOpen((on) => !on)}
+            >
+              <span className="part-menu-key">
+                <Icon size={15} />
+              </span>
+              <span className="part-menu-label">Shape</span>
+              <span className="part-menu-value">{current.label}</span>
+              <span className={`part-menu-chev${shapeOpen ? ' open' : ''}`}>
+                <ChevronRightIcon size={15} />
+              </span>
+            </button>
+
+            {shapeOpen && (
+              <div className="shape-list" role="group" aria-label="Part shape">
+                {PART_SPECS.map((spec) => {
+                  const ShapeIcon = PART_ICONS[spec.shape]
+                  return (
+                    <button
+                      key={spec.shape}
+                      type="button"
+                      className="shape-opt"
+                      aria-label={spec.label}
+                      aria-pressed={part.shape === spec.shape}
+                      onClick={() => {
+                        onShape(targets, spec.shape)
+                        setMenuFor(null)
+                        setShapeOpen(false)
+                      }}
+                    >
+                      <span className="shape-opt-icon">
+                        <ShapeIcon size={18} />
+                      </span>
+                      <span className="shape-opt-text">
+                        <span>{spec.label}</span>
+                        <small>{SHAPE_NOTE[spec.shape]}</small>
+                      </span>
+                      {part.shape === spec.shape && (
+                        <span className="shape-opt-tick" aria-hidden="true">
+                          ✓
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="part-menu-item"
+              onClick={() => {
+                onDuplicate(targets)
+                setMenuFor(null)
+                setShapeOpen(false)
+              }}
+            >
+              <span className="part-menu-key">
+                <DuplicateIcon size={15} />
+              </span>
+              <span className="part-menu-label">Duplicate</span>
+            </button>
+
+            <button
+              type="button"
+              className="part-menu-item danger"
+              onClick={() => {
+                onDelete(targets)
+                setMenuFor(null)
+                setShapeOpen(false)
+              }}
+            >
+              <span className="part-menu-key">
+                <TrashIcon size={15} />
+              </span>
+              <span className="part-menu-label">Delete</span>
+            </button>
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (
@@ -182,211 +412,23 @@ export function Explorer({
         <span className="row-count">{parts.length}</span>
       </div>
 
-      {shown.map((part) => {
-        const Icon = PART_ICONS[part.shape]
-        const chosen = selectedIds.includes(part.id)
-        /** Two or more selected parts are filled together from one row's menu. */
-        const targets = chosen && selectedIds.length > 1 ? selectedIds : [part.id]
-        const current = getSpec(part.shape)
-        const editing = renaming?.id === part.id
+      {roots.map((part) => {
+        const kids = childrenOf(part.id)
         return (
-          <div className="part-entry" key={part.id}>
-            {renaming?.id === part.id ? (
-              <form
-                className="row child rename-row"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  saveRename()
-                }}
+          <Fragment key={part.id}>
+            {renderEntry(part)}
+            {kids.length > 0 && (
+              <div
+                className="part-children"
+                role="group"
+                aria-label={`Children of ${part.name}`}
               >
-                <input
-                  className="rename-field"
-                  aria-label="Part name"
-                  value={renaming.draft}
-                  maxLength={48}
-                  autoFocus
-                  onChange={(event) =>
-                    setRenaming({ id: part.id, draft: event.target.value })
-                  }
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape') {
-                      event.preventDefault()
-                      setRenaming(null)
-                    }
-                  }}
-                />
-                <button
-                  type="submit"
-                  className="rename-save"
-                  aria-label="Save name"
-                  disabled={renaming.draft.trim() === ''}
-                >
-                  ✓
-                </button>
-                <button
-                  type="button"
-                  className="rename-cancel"
-                  aria-label="Cancel rename"
-                  onClick={() => setRenaming(null)}
-                >
-                  ×
-                </button>
-              </form>
-            ) : (
-              <div className="part-row">
-                <button
-                  type="button"
-                  className="row child row-btn part-select"
-                  aria-pressed={chosen}
-                  onClick={() => {
-                    if (swallowClick.current) {
-                      swallowClick.current = false
-                      return
-                    }
-                    if (menuFor === part.id) {
-                      setMenuFor(null)
-                      setShapeOpen(false)
-                      return
-                    }
-                    onSelect(part.id, multi)
-                  }}
-                  onPointerDown={(event) => startHold(event, part.id)}
-                  onPointerMove={moveHold}
-                  onPointerUp={cancelHold}
-                  onPointerLeave={cancelHold}
-                  onPointerCancel={cancelHold}
-                  onContextMenu={(event) => {
-                    event.preventDefault()
-                    openMenu(part.id)
-                  }}
-                >
-                  <span className="row-icon">
-                    <Icon size={16} />
-                  </span>
-                  <span className="row-main">
-                    <span className="row-name">{part.name}</span>
-                    <span className="row-meta">
-                      {sizeText(part.size)} studs · {getMaterial(part.material).label}
-                    </span>
-                  </span>
-                  <span className="row-dot" style={{ background: part.color }} />
-                </button>
-                <button
-                  type="button"
-                  className="row-more"
-                  aria-label={`Actions for ${part.name}`}
-                  aria-expanded={menuFor === part.id}
-                  onClick={() => toggleMenu(part.id)}
-                >
-                  <MoreIcon size={16} />
-                </button>
+                {kids.map((child) => (
+                  <Fragment key={child.id}>{renderEntry(child)}</Fragment>
+                ))}
               </div>
             )}
-
-            {!editing && menuFor === part.id && (
-              <div className="part-menu" role="group" aria-label={`Actions for ${part.name}`}>
-                {targets.length > 1 && (
-                  <p className="part-menu-note">{targets.length} selected parts</p>
-                )}
-
-                <button
-                  type="button"
-                  className="part-menu-item"
-                  onClick={() => {
-                    setMenuFor(null)
-                    setShapeOpen(false)
-                    setRenaming({ id: part.id, draft: part.name })
-                  }}
-                >
-                  <span className="part-menu-key">
-                    <PencilIcon size={15} />
-                  </span>
-                  <span className="part-menu-label">Rename</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="part-menu-item"
-                  aria-expanded={shapeOpen}
-                  onClick={() => setShapeOpen((on) => !on)}
-                >
-                  <span className="part-menu-key">
-                    <Icon size={15} />
-                  </span>
-                  <span className="part-menu-label">Shape</span>
-                  <span className="part-menu-value">{current.label}</span>
-                  <span className={`part-menu-chev${shapeOpen ? ' open' : ''}`}>
-                    <ChevronRightIcon size={15} />
-                  </span>
-                </button>
-
-                {shapeOpen && (
-                  <div className="shape-list" role="group" aria-label="Part shape">
-                    {PART_SPECS.map((spec) => {
-                      const ShapeIcon = PART_ICONS[spec.shape]
-                      return (
-                        <button
-                          key={spec.shape}
-                          type="button"
-                          className="shape-opt"
-                          aria-label={spec.label}
-                          aria-pressed={part.shape === spec.shape}
-                          onClick={() => {
-                            onShape(targets, spec.shape)
-                            setMenuFor(null)
-                            setShapeOpen(false)
-                          }}
-                        >
-                          <span className="shape-opt-icon">
-                            <ShapeIcon size={18} />
-                          </span>
-                          <span className="shape-opt-text">
-                            <span>{spec.label}</span>
-                            <small>{SHAPE_NOTE[spec.shape]}</small>
-                          </span>
-                          {part.shape === spec.shape && (
-                            <span className="shape-opt-tick" aria-hidden="true">
-                              ✓
-                            </span>
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  className="part-menu-item"
-                  onClick={() => {
-                    onDuplicate(targets)
-                    setMenuFor(null)
-                    setShapeOpen(false)
-                  }}
-                >
-                  <span className="part-menu-key">
-                    <DuplicateIcon size={15} />
-                  </span>
-                  <span className="part-menu-label">Duplicate</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="part-menu-item danger"
-                  onClick={() => {
-                    onDelete(targets)
-                    setMenuFor(null)
-                    setShapeOpen(false)
-                  }}
-                >
-                  <span className="part-menu-key">
-                    <TrashIcon size={15} />
-                  </span>
-                  <span className="part-menu-label">Delete</span>
-                </button>
-              </div>
-            )}
-          </div>
+          </Fragment>
         )
       })}
 

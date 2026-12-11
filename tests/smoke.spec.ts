@@ -13,7 +13,10 @@ import type { Project } from '../src/types'
 type Vec3Tuple = [number, number, number]
 
 type StoredPart = {
+  id: string
   name: string
+  /** The parent part this one sits under in the Explorer, when it is grouped. */
+  parentId?: string
   shape: string
   position: Vec3Tuple
   size: Vec3Tuple
@@ -546,6 +549,84 @@ test('holding a part row opens a menu whose Shape submenu fills the selection an
   await expect.poll(async () => (await savedParts(page)).length).toBe(0)
   await undo(page).click()
   await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+})
+
+test('selected parts group under one parent and shape, duplicate and delete act on the whole group', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  await page.getByRole('button', { name: /^Block/ }).click()
+  await page.mouse.click(300, 470)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+
+  // Select both parts, then make Block 1 the parent from its row menu.
+  await openPanel(page, 'Explorer')
+  const rows = drawer(page)
+  await rows.getByRole('button', { name: /^Block 1/ }).click()
+  await closePanel(page)
+  await page.getByRole('button', { name: 'Multi' }).click()
+  await openPanel(page, 'Explorer')
+  await rows.getByRole('button', { name: /^Block 2/ }).click()
+  await expect(rows.getByText(/^2 parts in the workspace. 2 selected./)).toBeVisible()
+
+  const menu = rows.getByRole('group', { name: 'Actions for Block 1' })
+  await rows.getByRole('button', { name: 'Actions for Block 1' }).click()
+  await menu.getByRole('button', { name: 'Make Parent', exact: true }).click()
+
+  // The child sits under its parent, not beside it, and the place keeps the link.
+  const group = rows.getByRole('group', { name: 'Children of Block 1' })
+  await expect(group).toBeVisible()
+  await expect(group.getByRole('button', { name: /^Block 2/ })).toBeVisible()
+  await expect
+    .poll(async () => {
+      const saved = await savedParts(page)
+      const parent = saved.find((part) => part.name === 'Block 1')
+      const child = saved.find((part) => part.name === 'Block 2')
+      return child?.parentId === parent?.id
+    })
+    .toBe(true)
+  const parentId = (await savedParts(page)).find((part) => part.name === 'Block 1')?.id
+
+  // Shape on the parent fills the whole group, as one undo step.
+  await rows.getByRole('button', { name: 'Actions for Block 1' }).click()
+  await menu.getByRole('button', { name: /^Shape/ }).click()
+  await menu
+    .getByRole('group', { name: 'Part shape' })
+    .getByRole('button', { name: 'Wedge', exact: true })
+    .click()
+  await expect
+    .poll(async () => (await savedParts(page)).map((part) => part.shape))
+    .toEqual(['wedge', 'wedge'])
+  await undo(page).click()
+  await expect
+    .poll(async () => (await savedParts(page)).map((part) => part.shape))
+    .toEqual(['block', 'block'])
+  await redo(page).click()
+
+  // Duplicate on the parent copies the child too and links it to the copy.
+  await rows.getByRole('button', { name: 'Actions for Block 1' }).click()
+  await menu.getByRole('button', { name: 'Duplicate', exact: true }).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(4)
+  const copied = await savedParts(page)
+  const copiedChild = copied.find((part) => part.parentId && part.parentId !== parentId)
+  expect(copiedChild).toBeTruthy()
+  expect(copied.some((part) => part.id === copiedChild?.parentId)).toBe(true)
+  await undo(page).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+
+  // Delete on the parent takes the child too, as one undo step.
+  await rows.getByRole('button', { name: 'Actions for Block 1' }).click()
+  await menu.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(0)
+  await undo(page).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+
+  // A reload keeps the group.
+  await page.reload()
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  await openPanel(page, 'Explorer')
+  await expect(drawer(page).getByRole('group', { name: 'Children of Block 1' })).toBeVisible()
 })
 
 test('a reload keeps the place but starts with empty history', async ({ page }) => {

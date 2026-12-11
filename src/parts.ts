@@ -139,6 +139,7 @@ export function sameParts(a: Part[], b: Part[]): boolean {
     return (
       part.id === other.id &&
       part.name === other.name &&
+      part.parentId === other.parentId &&
       part.shape === other.shape &&
       part.color === other.color &&
       part.material === other.material &&
@@ -181,15 +182,40 @@ export function duplicatePart(part: Part, existing: Part[]): Part {
   }
 }
 
-/** Fresh copies of every chosen part, keeping the group's shape and offset. */
+/**
+ * Fresh copies of every chosen part, keeping the group's shape and offset.
+ * A copied child follows the copied parent, not the original one.
+ */
 export function duplicateParts(parts: Part[], ids: string[]): Part[] {
   const chosen = parts.filter((part) => ids.includes(part.id))
   const copies: Part[] = []
+  const copyIds = new Map<string, string>()
   for (const part of chosen) {
     const copy = duplicatePart(part, [...parts, ...copies])
+    copyIds.set(part.id, copy.id)
     copies.push(copy)
   }
-  return copies
+  return copies.map((copy) => {
+    if (!copy.parentId) return copy
+    const parentId = copyIds.get(copy.parentId)
+    return parentId ? { ...copy, parentId } : { ...copy, parentId: undefined }
+  })
+}
+
+/** The chosen parts plus the children of any chosen parent, at any depth. */
+export function groupIds(parts: Part[], ids: string[]): string[] {
+  const chosen = new Set(ids)
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const part of parts) {
+      if (part.parentId && chosen.has(part.parentId) && !chosen.has(part.id)) {
+        chosen.add(part.id)
+        grew = true
+      }
+    }
+  }
+  return [...chosen]
 }
 
 /** The box around a set of parts, which is where the handles sit for a group. */

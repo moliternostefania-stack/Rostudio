@@ -108,6 +108,7 @@ function parsePart(value: unknown): Part | null {
   return {
     id: candidate.id,
     name: typeof candidate.name === 'string' ? candidate.name : 'Part',
+    parentId: typeof candidate.parentId === 'string' ? candidate.parentId : undefined,
     shape,
     position,
     size,

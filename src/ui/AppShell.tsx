@@ -6,6 +6,7 @@ import {
   createPart,
   duplicateParts,
   getSpec,
+  groupIds,
   nudgePosition,
   nudgeSize,
   partShadow,
@@ -220,11 +221,27 @@ export function AppShell({ project, onBack, onChange }: Props) {
     )
   }
 
-  /** Fills every chosen part with one shape, as one undo step. */
+  /** Puts the chosen parts under one parent, as one undo step. */
+  const parentParts = (parentId: string, ids: string[]) => {
+    const childIds = ids.filter((id) => id !== parentId)
+    if (childIds.length === 0) return
+    commitParts(
+      partsRef.current.map((part) => {
+        if (part.id === parentId) {
+          return part.parentId ? { ...part, parentId: undefined } : part
+        }
+        return childIds.includes(part.id) ? { ...part, parentId } : part
+      }),
+      'group',
+    )
+  }
+
+  /** Fills every chosen part and its children with one shape, as one undo step. */
   const shapeParts = (ids: string[], shape: PartShape) => {
     if (ids.length === 0) return
+    const targets = groupIds(partsRef.current, ids)
     commitParts(
-      partsRef.current.map((part) => (ids.includes(part.id) ? { ...part, shape } : part)),
+      partsRef.current.map((part) => (targets.includes(part.id) ? { ...part, shape } : part)),
       'shape',
     )
   }
@@ -232,20 +249,21 @@ export function AppShell({ project, onBack, onChange }: Props) {
   /** Fresh copies of the chosen parts, selected and placed beside the originals. */
   const duplicateSome = (ids: string[]) => {
     if (ids.length === 0) return
-    const copies = duplicateParts(partsRef.current, ids)
+    const copies = duplicateParts(partsRef.current, groupIds(partsRef.current, ids))
     if (copies.length === 0) return
     commitParts([...partsRef.current, ...copies], 'duplicate')
     setSelectedIds(copies.map((copy) => copy.id))
   }
 
-  /** Takes the chosen parts away, as one undo step. */
+  /** Takes the chosen parts and their children away, as one undo step. */
   const deleteSome = (ids: string[]) => {
     if (ids.length === 0) return
+    const targets = groupIds(partsRef.current, ids)
     commitParts(
-      partsRef.current.filter((part) => !ids.includes(part.id)),
+      partsRef.current.filter((part) => !targets.includes(part.id)),
       'delete',
     )
-    setSelectedIds((current) => current.filter((id) => !ids.includes(id)))
+    setSelectedIds((current) => current.filter((id) => !targets.includes(id)))
   }
 
   /** Taps replace the selection, unless multi-select is on. */
@@ -698,6 +716,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
                     multi={multi}
                     onSelect={selectPart}
                     onRename={renamePart}
+                    onMakeParent={parentParts}
                     onShape={shapeParts}
                     onDuplicate={duplicateSome}
                     onDelete={deleteSome}
