@@ -317,6 +317,32 @@ async function newPlaceWithBlock(page: Page) {
   await expect.poll(async () => (await savedParts(page)).length).toBe(1)
 }
 
+/** Adds a Script under the selected part and opens its code editor. */
+async function openScriptEditor(page: Page) {
+  await openPanel(page, 'Explorer')
+  const rows = drawer(page)
+  await rows.getByRole('button', { name: 'Add object' }).click()
+  await rows
+    .getByRole('group', { name: 'Add object' })
+    .getByRole('button', { name: 'Script', exact: true })
+    .click()
+  await rows.getByRole('button', { name: 'Actions for Script' }).click()
+  await rows
+    .getByRole('group', { name: 'Actions for Script' })
+    .getByRole('button', { name: 'Edit code', exact: true })
+    .click()
+  const editor = page.getByRole('dialog', { name: 'Script editor: Script' })
+  await expect(editor).toBeVisible()
+  return editor
+}
+
+/** The headers a mocked Gemini reply needs, so the app sees a normal response. */
+const GEMINI_CORSHeaders = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET,POST',
+  'access-control-allow-headers': 'content-type,x-goog-api-key',
+}
+
 test('insert, select, nudge, typed size, undo/redo and delete', async ({ page }) => {
   await newPlaceWithBlock(page)
 
@@ -567,10 +593,21 @@ test('a script editor lets Studio AI fill the code from a prompt', async ({ page
   await expect(editor).toBeVisible()
   await expect(editor.getByLabel('Script code')).toHaveValue('')
 
-  // The free Gemini key stays on the device and is asked for once.
-  await editor.getByLabel('Gemini API key').fill('test-key')
-  await editor.getByRole('button', { name: 'Save key' }).click()
-  await expect(editor.getByLabel('Gemini API key')).toHaveCount(0)
+  // The free Gemini key stays on the device and is entered once, in Settings.
+  await editor.getByRole('button', { name: 'Close script' }).click()
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Gemini' }).click()
+  await settings.getByLabel('Gemini API key').fill('test-key')
+  await settings.getByRole('button', { name: 'Save key' }).click()
+  await settings.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(settings).toBeHidden()
+
+  await rows.getByRole('button', { name: 'Actions for Script' }).click()
+  await rows
+    .getByRole('group', { name: 'Actions for Script' })
+    .getByRole('button', { name: 'Edit code', exact: true })
+    .click()
 
   let sent: {
     systemInstruction?: { parts?: { text?: string }[] }
@@ -639,6 +676,140 @@ test('a script editor lets Studio AI fill the code from a prompt', async ({ page
   await expect(
     page.getByRole('dialog', { name: 'Script editor: Script' }).getByLabel('Script code'),
   ).toHaveValue('print("edited")')
+})
+
+test('a script gets code with no key from the on-device helper', async ({ page }) => {
+  await newPlaceWithBlock(page)
+
+  // Settings opens on the on-device helper, which needs no key at all.
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settings).toBeVisible()
+  await expect(settings.getByRole('button', { name: 'On this device' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(settings.getByLabel('Gemini API key')).toHaveCount(0)
+  await settings.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(settings).toBeHidden()
+
+  const editor = await openScriptEditor(page)
+  let calls = 0
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    calls += 1
+    await route.abort()
+  })
+  await editor.getByLabel('Ask Studio AI').fill('spin this part')
+  await editor.getByRole('button', { name: 'Do it' }).click()
+  await expect(editor.getByLabel('Script code')).toHaveValue(/CFrame\.Angles/)
+  expect(calls).toBe(0)
+  await expect(editor.getByRole('status')).toContainText('on this device')
+  await expect.poll(async () => (await savedScripts(page))[0]?.source).toContain('CFrame.Angles')
+})
+
+test('Studio AI settings save a Gemini key and model, and show the API error', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settings.getByRole('button', { name: 'Gemini' })).toBeVisible()
+
+  // A mocked model list fills the model picker with what the key can reach.
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    const request = route.request()
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: GEMINI_CORSHeaders })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: GEMINI_CORSHeaders,
+      body: JSON.stringify({
+        models: [
+          {
+            name: 'models/gemini-4-argon',
+            displayName: 'Gemini 4 Argon',
+            supportedGenerationMethods: ['generateContent'],
+          },
+          {
+            name: 'models/gemini-3.8-flash',
+            displayName: 'Gemini 3.8 Flash',
+            supportedGenerationMethods: ['generateContent'],
+          },
+          {
+            name: 'models/text-embedding-004',
+            displayName: 'Text Embedding',
+            supportedGenerationMethods: ['embedContent'],
+          },
+        ],
+      }),
+    })
+  })
+
+  await settings.getByRole('button', { name: 'Gemini' }).click()
+  await settings.getByLabel('Gemini API key').fill('bad-key')
+  await settings.getByRole('button', { name: 'Save key' }).click()
+  await expect(settings.getByRole('button', { name: 'Remove key' })).toBeVisible()
+
+  await settings.getByRole('button', { name: 'Load models from Gemini' }).click()
+  const model = settings.getByLabel('AI model')
+  await expect(model.getByRole('option', { name: 'Gemini 4 Argon' })).toHaveCount(1)
+  // A model that cannot write text is not offered.
+  await expect(model.getByRole('option', { name: 'Text Embedding' })).toHaveCount(0)
+  await model.selectOption('gemini-4-argon')
+  await settings.getByRole('button', { name: 'Done', exact: true }).click()
+
+  // The real API's own words reach the writer, and the chosen model is used.
+  const editor = await openScriptEditor(page)
+  let asked = ''
+  await page.unroute('https://generativelanguage.googleapis.com/**')
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: GEMINI_CORSHeaders })
+      return
+    }
+    asked = route.request().url()
+    await route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      headers: GEMINI_CORSHeaders,
+      body: JSON.stringify({
+        error: { code: 400, message: 'API key not valid. Please pass a valid API key.' },
+      }),
+    })
+  })
+  await editor.getByLabel('Ask Studio AI').fill('print hello')
+  await editor.getByRole('button', { name: 'Do it' }).click()
+  // The API's own words come first, then the next step to take.
+  const alert = editor.getByRole('alert')
+  await expect(alert).toContainText('API key not valid. Please pass a valid API key.')
+  await expect(alert).toContainText('Open Settings')
+  expect(asked).toContain('models/gemini-4-argon:generateContent')
+})
+
+test('the Insert sheet builds a part from plain words', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Insert part' })
+  await expect(sheet).toBeVisible()
+
+  await sheet.getByLabel('Describe parts').fill('make a red 8x1x8 block')
+  await sheet.getByRole('button', { name: 'Build' }).click()
+  await expect(sheet.getByRole('status')).toContainText('8 × 1 × 8')
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+
+  const built = (await savedParts(page))[1]
+  expect(built.shape).toBe('block')
+  expect(built.size).toEqual([8, 1, 8])
+  expect(built.color).toBe('#c4281c')
+  // The part stands on the ground, not on its side.
+  expect(built.position[1]).toBe(0.5)
+
+  // Building is one undo step.
+  await sheet.getByRole('button', { name: 'Cancel' }).click()
+  await expect(sheet).toBeHidden()
+  await undo(page).click()
+  await expect.poll(async () => (await savedParts(page)).length).toBe(1)
 })
 
 test('a part is renamed from its Explorer row, kept with the place and undone in one step', async ({
@@ -1015,6 +1186,8 @@ test('a place keeps its MCP settings and shows the file to hand to a coding tool
 test('dragging each handle edits the part on that axis and undoes in one step', async ({
   page,
 }) => {
+  // Seven handle drags on a slow runner: give this one its own budget.
+  test.setTimeout(420_000)
   await newPlaceWithBlock(page)
   await selectBlockOne(page)
 

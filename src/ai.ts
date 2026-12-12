@@ -1,9 +1,37 @@
-import type { Part, ScriptItem } from './types'
+import { getMaterial, getSpec } from './parts'
+import type { Part, PartMaterial, PartShape, ScriptItem, Vec3 } from './types'
 
 /** The key stays on this device; it is never saved with a place or baked into the app. */
 const KEY_STORAGE = 'rostudio.aiKey'
-const MODEL = 'gemini-flash-latest'
-const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`
+/** Which helper writes the code, and which model when the key is used. */
+const SETTINGS_STORAGE = 'rostudio.aiSettings'
+const API_ROOT = 'https://generativelanguage.googleapis.com/v1beta'
+
+/** A model this app can ask for text. */
+export type AiModel = { id: string; label: string }
+
+/**
+ * The models offered before the live list is loaded. These three are stable
+ * aliases that point at the newest release of each size, so they keep working.
+ */
+export const BEST_MODELS: AiModel[] = [
+  { id: 'gemini-flash-latest', label: 'Gemini Flash (latest)' },
+  { id: 'gemini-pro-latest', label: 'Gemini Pro (latest)' },
+  { id: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite (latest)' },
+]
+
+/** On this device: ready-made code patterns, no key, no internet. */
+export type AiMode = 'device' | 'gemini'
+
+export type AiSettings = {
+  mode: AiMode
+  model: string
+}
+
+export const DEFAULT_AI_SETTINGS: AiSettings = {
+  mode: 'device',
+  model: BEST_MODELS[0].id,
+}
 
 /** The assistant has one job: write Luau that this small editor can show. */
 const SYSTEM = `You are Studio AI, the helper inside Rostudio, a small Roblox Studio style app.
@@ -27,55 +55,378 @@ export function saveAiKey(key: string): void {
   }
 }
 
+export function loadAiSettings(): AiSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE)
+    if (!raw) return { ...DEFAULT_AI_SETTINGS }
+    const saved = JSON.parse(raw) as Partial<AiSettings>
+    return {
+      mode: saved.mode === 'gemini' ? 'gemini' : 'device',
+      model: typeof saved.model === 'string' && saved.model !== '' ? saved.model : DEFAULT_AI_SETTINGS.model,
+    }
+  } catch {
+    return { ...DEFAULT_AI_SETTINGS }
+  }
+}
+
+export function saveAiSettings(next: AiSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE, JSON.stringify(next))
+  } catch {
+    // Storage can be blocked; the choice still holds for this session.
+  }
+}
+
+/** The model picker's label for the chosen helper. */
+export function modelLabel(settings: AiSettings, models: AiModel[]): string {
+  if (settings.mode === 'device') return 'On this device · no key'
+  return models.find((model) => model.id === settings.model)?.label ?? settings.model
+}
+
+// ---------- on-device helper ----------
+
+/** A part the words in the Insert sheet ask for. */
+export type PartRequest = {
+  shape: PartShape
+  size: Vec3
+  color: string
+  material: PartMaterial
+  count: number
+  /** One line the Insert sheet shows after the build. */
+  label: string
+}
+
+const COLOR_WORDS: { words: RegExp; hex: string; name: string }[] = [
+  { words: /\bred\b/, hex: '#c4281c', name: 'Red' },
+  { words: /\borange\b/, hex: '#d86b1a', name: 'Orange' },
+  { words: /\byellow\b/, hex: '#f5cd30', name: 'Yellow' },
+  { words: /\bgreen\b/, hex: '#4b974b', name: 'Green' },
+  { words: /\bblue\b/, hex: '#0d69ac', name: 'Blue' },
+  { words: /\b(violet|purple)\b/, hex: '#6b327c', name: 'Violet' },
+  { words: /\bpink\b/, hex: '#e68aa4', name: 'Pink' },
+  { words: /\bbrown\b/, hex: '#6b3f24', name: 'Brown' },
+  { words: /\bwhite\b/, hex: '#f2f3f3', name: 'White' },
+  { words: /\b(black|dark)\b/, hex: '#1b2a34', name: 'Black' },
+  { words: /\b(grey|gray|stone)\b/, hex: '#a3a2a5', name: 'Grey' },
+]
+
+const MATERIAL_WORDS: { words: RegExp; material: PartMaterial }[] = [
+  { words: /\b(neon|glow|glowing|light)\b/, material: 'Neon' },
+  { words: /\b(glass|clear|transparent|see-?through)\b/, material: 'Glass' },
+  { words: /\b(metal|steel|iron|chrome)\b/, material: 'Metal' },
+  { words: /\b(wood|wooden|plank)\b/, material: 'Wood' },
+]
+
+const SHAPE_WORDS: { words: RegExp; shape: PartShape }[] = [
+  { words: /\bcorner ?wedge\b/, shape: 'cornerWedge' },
+  { words: /\b(wedge|ramp|slope)\b/, shape: 'wedge' },
+  { words: /\b(sphere|ball|orb)\b/, shape: 'sphere' },
+  { words: /\b(cylinder|pipe|column|tube|barrel)\b/, shape: 'cylinder' },
+]
+
+/** Reads a size like `8x1x8`, `8 by 1 by 8` or `flat`; 4×4×4 when nothing is said. */
+function readSize(task: string): Vec3 {
+  const triple = task.match(
+    /(\d+(?:\.\d+)?)\s*(?:x|×|by)\s*(\d+(?:\.\d+)?)\s*(?:x|×|by)\s*(\d+(?:\.\d+)?)/,
+  )
+  if (triple) {
+    return [Number(triple[1]), Number(triple[2]), Number(triple[3])].map((value) =>
+      Math.min(512, Math.max(1, Math.round(value * 100) / 100)),
+    ) as Vec3
+  }
+  if (/\b(flat|plate|floor|ground)\b/.test(task)) return [16, 1, 16]
+  const single = task.match(/(\d+(?:\.\d+)?)\s*studs?/)
+  if (single) {
+    const value = Math.min(512, Math.max(1, Math.round(Number(single[1]) * 100) / 100))
+    return [value, value, value]
+  }
+  return [4, 4, 4]
+}
+
+/** Reads `3 parts`, `a row of 5` or nothing as a count of 1 to 24. */
+function readCount(task: string): number {
+  const said = task.match(
+    // Not a size: the number in `8x1x8` is part of a size, not a count.
+    /(?<![\w.x])(\d{1,2})\s+(?:[\w.]+\s+){0,3}(?:parts?|blocks?|spheres?|balls?|cylinders?|wedges?|copies)\b/,
+  )
+  const row = task.match(/\b(?:row|line|stack) of (\d{1,2})\b/)
+  const count = Number(said?.[1] ?? row?.[1] ?? 1)
+  return Number.isFinite(count) ? Math.min(24, Math.max(1, Math.round(count))) : 1
+}
+
+/**
+ * Turns plain words into the part the Insert sheet should build. It never
+ * fails: words it does not know leave the Roblox defaults in place.
+ */
+export function describeParts(task: string): PartRequest {
+  const words = ` ${task.toLowerCase()} `
+  const shape = SHAPE_WORDS.find((entry) => entry.words.test(words))?.shape ?? 'block'
+  const color = COLOR_WORDS.find((entry) => entry.words.test(words))
+  const material = MATERIAL_WORDS.find((entry) => entry.words.test(words))?.material
+  const size = readSize(words)
+  const count = readCount(words)
+  const spec = getSpec(shape)
+  const hex = color?.hex ?? spec.color
+  const materialId = material ?? 'SmoothPlastic'
+  const colorName = color?.name ?? 'Stone grey'
+  const label =
+    `${count} ${count === 1 ? spec.label.toLowerCase() : `${spec.label.toLowerCase()}s`}` +
+    ` · ${size.map((value) => (Number.isInteger(value) ? value : value.toFixed(1))).join(' × ')} studs` +
+    ` · ${colorName} · ${getMaterial(materialId).label}`
+  return { shape, size, color: hex, material: materialId, count, label }
+}
+
+/** A Luau string literal for text this helper copies from the user. */
+function luaString(text: string): string {
+  return JSON.stringify(text.replace(/\s+/g, ' ').trim())
+}
+
+/** The name of the part the helper works on, or a plain placeholder. */
+function targetName(parts: Part[]): string {
+  return parts[0]?.name ?? 'Part'
+}
+
+/**
+ * Ready-made Luau for common asks. This runs on the phone: no key, no internet.
+ * It picks the closest pattern and fills in the part name and the words used.
+ */
+export function localScript(task: string, script: ScriptItem, parts: Part[]): string {
+  const words = ` ${task.toLowerCase()} `
+  const target = luaString(targetName(parts))
+
+  if (/\b(spin|spinning|rotate|rotating|turn|turning)\b/.test(words)) {
+    return [
+      `local part = workspace:WaitForChild(${target})`,
+      '',
+      'while true do',
+      '\ttask.wait(0.05)',
+      '\tpart.CFrame = part.CFrame * CFrame.Angles(0, math.rad(3), 0)',
+      'end',
+    ].join('\n')
+  }
+
+  if (/\b(touch|touched|damage|hurt|kill|trap|lava|brick)\b/.test(words)) {
+    return [
+      `local part = workspace:WaitForChild(${target})`,
+      '',
+      'part.Touched:Connect(function(hit)',
+      '\tlocal humanoid = hit.Parent and hit.Parent:FindFirstChildOfClass("Humanoid")',
+      '\tif humanoid then',
+      '\t\thumanoid.Health = 0',
+      '\tend',
+      'end)',
+    ].join('\n')
+  }
+
+  if (/\b(rainbow|colou?r|colou?rs|flash|fade)\b/.test(words)) {
+    return [
+      `local part = workspace:WaitForChild(${target})`,
+      '',
+      'task.spawn(function()',
+      '\twhile true do',
+      '\t\tfor hue = 0, 1, 0.01 do',
+      '\t\t\tpart.Color = Color3.fromHSV(hue, 1, 1)',
+      '\t\t\ttask.wait(0.05)',
+      '\t\tend',
+      '\tend',
+      'end)',
+    ].join('\n')
+  }
+
+  if (script.kind === 'LocalScript' && /\b(speed|walk|walking|run|running|faster|slow)\b/.test(words)) {
+    return [
+      'local Players = game:GetService("Players")',
+      'local player = Players.LocalPlayer',
+      '',
+      'local function boost(character)',
+      '\tlocal humanoid = character:WaitForChild("Humanoid")',
+      '\thumanoid.WalkSpeed = 32',
+      'end',
+      '',
+      'if player.Character then',
+      '\tboost(player.Character)',
+      'end',
+      'player.CharacterAdded:Connect(boost)',
+    ].join('\n')
+  }
+
+  if (/\b(print|say|hello|message|log|show)\b/.test(words)) {
+    const said = task.match(/"([^"]+)"/)?.[1]
+    const text = said ?? task.trim()
+    return `print(${luaString(text)})`
+  }
+
+  // Nothing matched: a small, safe loop that says what the script is for.
+  return [
+    `-- ${task.replace(/\s+/g, ' ').trim()}`,
+    'task.spawn(function()',
+    '\twhile true do',
+    `\t\tprint(${luaString(task)})`,
+    '\t\ttask.wait(1)',
+    '\tend',
+    'end)',
+  ].join('\n')
+}
+
+// ---------- Gemini ----------
+
+type GeminiReply = {
+  candidates?: {
+    content?: { parts?: { text?: string; thought?: boolean }[] }
+    finishReason?: string
+  }[]
+  promptFeedback?: { blockReason?: string }
+}
+
+type GeminiError = { error?: { code?: number; message?: string; status?: string } }
+
+/** Adds the next step to the API's own words, for the errors people hit. */
+function errorMessage(status: number, body: GeminiError | null): string {
+  const said = body?.error?.message?.trim()
+  const statusWord = body?.error?.status ?? ''
+  if (said && (/API key/i.test(said) || statusWord === 'INVALID_ARGUMENT' || status === 400)) {
+    return `${said} Open Settings and paste a good key.`
+  }
+  if (status === 401 || status === 403) {
+    return `${said ?? 'This key is not allowed to use that model.'} Check the key and model in Settings.`
+  }
+  if (status === 404) {
+    return `${said ?? 'That model is not available.'} Open Settings and tap Load models from Gemini.`
+  }
+  if (status === 429) {
+    return `${said ?? 'Too many asks for this key.'} Wait a minute, then try again.`
+  }
+  if (status >= 500) {
+    return `Gemini is having trouble (${status}). Try again in a moment.`
+  }
+  return said ?? `The AI service said ${status}. Try again.`
+}
+
+/** One error for the whole app: the API's words when it has them. */
+async function fail(response: Response): Promise<Error> {
+  const body = (await response.json().catch(() => null)) as GeminiError | null
+  return new Error(errorMessage(response.status, body))
+}
+
+/** The errors the browser throws when the request never reaches Google. */
+function networkError(failure: unknown): Error {
+  if (failure instanceof Error && failure.name === 'AbortError') {
+    return new Error('The AI call took too long. Try again.')
+  }
+  return new Error('Cannot reach Gemini from this device. Check the internet and try again.')
+}
+
+/** Asks Gemini for the text of a reply, and ignores the model's thinking notes. */
+function replyText(reply: GeminiReply): string {
+  if (reply.promptFeedback?.blockReason) {
+    throw new Error(`The AI blocked this ask (${reply.promptFeedback.blockReason}). Try other words.`)
+  }
+  const candidate = reply.candidates?.[0]
+  const text =
+    candidate?.content?.parts
+      ?.filter((part) => part.thought !== true)
+      .map((part) => part.text ?? '')
+      .join('') ?? ''
+  if (text.trim() === '') {
+    if (candidate?.finishReason === 'MAX_TOKENS') {
+      throw new Error('The AI ran out of room. Ask for a shorter script.')
+    }
+    if (candidate?.finishReason === 'SAFETY') {
+      throw new Error('The AI blocked this ask. Try other words.')
+    }
+    throw new Error('The AI sent no code. Try a simpler ask.')
+  }
+  return text
+}
+
+/** The models this key can write text with, from the live Gemini list. */
+export async function listModels(key: string): Promise<AiModel[]> {
+  let response: Response
+  try {
+    response = await fetch(`${API_ROOT}/models?pageSize=200`, {
+      headers: { 'x-goog-api-key': key },
+      signal: AbortSignal.timeout(20_000),
+    })
+  } catch (failure) {
+    throw networkError(failure)
+  }
+  if (!response.ok) throw await fail(response)
+  const body = (await response.json()) as {
+    models?: { name?: string; displayName?: string; supportedGenerationMethods?: string[] }[]
+  }
+  const models = (body.models ?? [])
+    .filter(
+      (model) =>
+        typeof model.name === 'string' &&
+        (model.supportedGenerationMethods ?? []).includes('generateContent'),
+    )
+    .map((model) => ({
+      id: (model.name ?? '').replace(/^models\//, ''),
+      label: model.displayName ?? (model.name ?? '').replace(/^models\//, ''),
+    }))
+    .filter((model) => model.id !== '')
+  if (models.length === 0) {
+    throw new Error('This key sees no models that write text. Check it in Google AI Studio.')
+  }
+  return models
+}
+
+/** Sends one tiny ask, so Settings can say if the key and model work. */
+export async function testAiKey(key: string, model: string): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(`${API_ROOT}/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: 'Reply with the word ready.' }] }],
+        generationConfig: { maxOutputTokens: 64 },
+      }),
+      signal: AbortSignal.timeout(25_000),
+    })
+  } catch (failure) {
+    throw networkError(failure)
+  }
+  if (!response.ok) throw await fail(response)
+  replyText((await response.json()) as GeminiReply)
+}
+
 type Ask = {
   prompt: string
   key: string
+  model: string
   script: ScriptItem
   parts: Part[]
 }
 
-type GeminiReply = {
-  candidates?: { content?: { parts?: { text?: string }[] } }[]
-}
-
-/** Asks Studio AI for the script and returns plain Luau code. */
-export async function askStudioAi({ prompt, key, script, parts }: Ask): Promise<string> {
+/** Asks Gemini for the script and returns plain Luau code. */
+export async function askStudioAi({ prompt, key, model, script, parts }: Ask): Promise<string> {
   const names = parts.map((part) => part.name).slice(0, 40)
   const context =
     `Script: ${script.name} (${script.kind}). ` +
     `Workspace parts: ${names.length > 0 ? names.join(', ') : 'none'}.`
-  const response = await fetch(ENDPOINT, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': key,
-    },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SYSTEM }] },
-      contents: [
-        { role: 'user', parts: [{ text: `${context}\nTask: ${prompt.trim()}` }] },
-      ],
-      generationConfig: { temperature: 0.35, maxOutputTokens: 2048 },
-    }),
-  })
-
-  if (!response.ok) {
-    let message = `The AI service said ${response.status}. Try again.`
-    const body = (await response.json().catch(() => null)) as
-      | { error?: { message?: string } }
-      | null
-    if (typeof body?.error?.message === 'string' && body.error.message.trim() !== '') {
-      message = body.error.message
-    }
-    throw new Error(message)
+  let response: Response
+  try {
+    response = await fetch(`${API_ROOT}/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': key,
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM }] },
+        contents: [{ role: 'user', parts: [{ text: `${context}\nTask: ${prompt.trim()}` }] }],
+        generationConfig: { temperature: 0.35, maxOutputTokens: 8192 },
+      }),
+      signal: AbortSignal.timeout(60_000),
+    })
+  } catch (failure) {
+    throw networkError(failure)
   }
 
-  const reply = (await response.json()) as GeminiReply
-  const text =
-    reply.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text ?? '')
-      .join('') ?? ''
-  const code = stripCodeFences(text)
+  if (!response.ok) throw await fail(response)
+
+  const code = stripCodeFences(replyText((await response.json()) as GeminiReply))
   if (code.trim() === '') throw new Error('The AI sent no code. Try a simpler ask.')
   return code
 }

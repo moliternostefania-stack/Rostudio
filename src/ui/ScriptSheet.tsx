@@ -1,53 +1,55 @@
 import { useState } from 'react'
-import { askStudioAi, loadAiKey, saveAiKey } from '../ai'
+import { askStudioAi, loadAiKey, localScript, type AiSettings } from '../ai'
 import { SCRIPT_LABEL } from '../scripts'
 import type { Part, ScriptItem } from '../types'
-import { CloseIcon } from './icons'
+import { GearIcon, CloseIcon } from './icons'
 
 type Props = {
   script: ScriptItem
   parts: Part[]
+  /** Which helper writes the code, and which model when a key is used. */
+  settings: AiSettings
   onSave: (id: string, source: string) => void
+  onOpenSettings: () => void
   onClose: () => void
 }
 
 /** Code editor for one script, with the small Studio AI helper right here. */
-export function ScriptSheet({ script, parts, onSave, onClose }: Props) {
+export function ScriptSheet({ script, parts, settings, onSave, onOpenSettings, onClose }: Props) {
   const [code, setCode] = useState(script.source ?? '')
   const [prompt, setPrompt] = useState('')
-  const [key, setKey] = useState(loadAiKey)
-  const [keyDraft, setKeyDraft] = useState('')
-  const [keyOpen, setKeyOpen] = useState(() => loadAiKey() === '')
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
-
-  const saveKey = () => {
-    const next = keyDraft.trim()
-    if (next === '') return
-    saveAiKey(next)
-    setKey(next)
-    setKeyDraft('')
-    setKeyOpen(false)
-    setError('')
-  }
+  const onDevice = settings.mode === 'device'
 
   const ask = async () => {
     const task = prompt.trim()
     if (task === '' || asking) return
-    if (key === '') {
-      setKeyOpen(true)
-      setError('Add a free Gemini API key to use Studio AI.')
+    if (!onDevice && loadAiKey() === '') {
+      setError('Add your Gemini key in AI settings, or pick On this device.')
       return
     }
     setAsking(true)
     setError('')
     setNote('')
     try {
-      const next = await askStudioAi({ prompt: task, key, script, parts })
+      const next = onDevice
+        ? localScript(task, script, parts)
+        : await askStudioAi({
+            prompt: task,
+            key: loadAiKey(),
+            model: settings.model,
+            script,
+            parts,
+          })
       setCode(next)
       onSave(script.id, next)
-      setNote('Studio AI filled the script. Undo puts the old code back.')
+      setNote(
+        onDevice
+          ? 'Studio AI filled the script on this device. Undo puts the old code back.'
+          : 'Studio AI filled the script. Undo puts the old code back.',
+      )
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The AI call failed. Try again.')
     } finally {
@@ -94,8 +96,21 @@ export function ScriptSheet({ script, parts, onSave, onClose }: Props) {
               AI
             </span>
             <strong>Studio AI</strong>
+            <button
+              type="button"
+              className="ai-settings"
+              aria-label="AI settings"
+              onClick={onOpenSettings}
+            >
+              <GearIcon size={15} />
+              {onDevice ? 'On this device' : settings.model}
+            </button>
           </div>
-          <p className="ai-note">Ask in plain words. Studio AI fills the script with Luau code.</p>
+          <p className="ai-note">
+            {onDevice
+              ? 'Ask in plain words. The helper on this device fills the script and needs no key.'
+              : 'Ask in plain words. Gemini fills the script with Luau code.'}
+          </p>
           <div className="ai-ask">
             <input
               aria-label="Ask Studio AI"
@@ -129,36 +144,6 @@ export function ScriptSheet({ script, parts, onSave, onClose }: Props) {
             <p className="sheet-note" role="status">
               {note}
             </p>
-          )}
-
-          {keyOpen ? (
-            <div className="ai-key">
-              <input
-                aria-label="Gemini API key"
-                type="password"
-                placeholder="Paste a free Gemini API key"
-                value={keyDraft}
-                onChange={(event) => setKeyDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    saveKey()
-                  }
-                }}
-              />
-              <div className="ai-key-actions">
-                <button type="button" onClick={saveKey} disabled={keyDraft.trim() === ''}>
-                  Save key
-                </button>
-                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
-                  Get a free key
-                </a>
-              </div>
-            </div>
-          ) : (
-            <button type="button" className="ai-change" onClick={() => setKeyOpen(true)}>
-              AI key set · Change
-            </button>
           )}
         </div>
 

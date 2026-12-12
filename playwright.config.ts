@@ -8,8 +8,8 @@ import { defineConfig } from '@playwright/test'
 export default defineConfig({
   testDir: './tests',
   // The heaviest tests run 60-80 s locally (drags, typed edits, camera
-  // settles), so the cap leaves room for a slower CI runner.
-  timeout: 180_000,
+  // settles). The shared runner is slower, so the cap leaves room for it.
+  timeout: 300_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
   workers: 1,

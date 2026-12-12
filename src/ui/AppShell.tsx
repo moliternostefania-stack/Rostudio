@@ -18,6 +18,7 @@ import {
   setSize,
   STUD_GRID,
 } from '../parts'
+import { describeParts, loadAiSettings, saveAiSettings, type AiSettings } from '../ai'
 import { usePartHistory } from '../history'
 import { createScript, sameScripts, scriptIds } from '../scripts'
 import { TEMPLATE_LABEL } from '../templates'
@@ -62,6 +63,7 @@ import { PartToolTray } from './PartToolTray'
 import { PropertiesPanel } from './PropertiesPanel'
 import { PublishSheet } from './PublishSheet'
 import { ScriptSheet } from './ScriptSheet'
+import { SettingsSheet } from './SettingsSheet'
 import { TopBar } from './TopBar'
 import { ToolRail } from './ToolRail'
 import {
@@ -105,6 +107,9 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const [insertOpen, setInsertOpen] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
+  /** The AI settings: the small on-device helper, or Gemini with a free key. */
+  const [aiSettings, setAiSettings] = useState<AiSettings>(loadAiSettings)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   /** The script whose code editor is open, if any. */
   const [editingScriptId, setEditingScriptId] = useState<string | null>(null)
   const [multi, setMulti] = useState(false)
@@ -144,6 +149,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     if (!Capacitor.isNativePlatform()) return
     let remove: (() => void) | undefined
     void DeviceApp.addListener('backButton', () => {
+      if (settingsOpen) return setSettingsOpen(false)
       if (editingScriptId) return setEditingScriptId(null)
       if (panel) return setPanel(null)
       if (publishOpen) return setPublishOpen(false)
@@ -164,7 +170,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
       remove = () => void listener.remove()
     })
     return () => remove?.()
-  }, [editingScriptId, panel, publishOpen, insertOpen, insertShape, tool, selectedIds])
+  }, [settingsOpen, editingScriptId, panel, publishOpen, insertOpen, insertShape, tool, selectedIds])
 
   const { canUndo, canRedo, record, undo, redo } = usePartHistory()
 
@@ -302,6 +308,35 @@ export function AppShell({ project, onBack, onChange }: Props) {
       ),
       'rename',
     )
+  }
+
+  /** Saves the AI choice, so it holds after the app restarts. */
+  const saveSettings = (next: AiSettings) => {
+    saveAiSettings(next)
+    setAiSettings(next)
+  }
+
+  /**
+   * Builds the parts the words in the Insert sheet ask for, in a row in the
+   * middle of the plate, as one undo step.
+   */
+  const buildFromWords = (task: string): string => {
+    const request = describeParts(task)
+    const look = { size: request.size, color: request.color, material: request.material }
+    const step = Math.max(STUD_GRID, request.size[0])
+    const created: Part[] = []
+    for (let index = 0; index < request.count; index += 1) {
+      const x = (index - (request.count - 1) / 2) * step
+      const part = createPart(request.shape, x, 0, [...partsRef.current, ...created], look)
+      created.push({
+        ...part,
+        size: [request.size[0], request.size[1], request.size[2]],
+        position: [x, request.size[1] / 2, 0],
+      })
+    }
+    commitParts([...partsRef.current, ...created], 'build')
+    setSelectedIds(created.map((part) => part.id))
+    return request.label
   }
 
   /** Saves the code in a script, as one undo step. */
@@ -686,6 +721,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
         onUndo={undoEdit}
         onRedo={redoEdit}
         onPublish={() => setPublishOpen(true)}
+        onSettings={() => setSettingsOpen(true)}
       />
 
       <div className="stage">
@@ -889,6 +925,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
               setTool('part')
               setInsertOpen(false)
             }}
+            onBuild={buildFromWords}
             onClose={() => {
               setInsertOpen(false)
               if (!insertShape) setTool('select')
@@ -897,11 +934,21 @@ export function AppShell({ project, onBack, onChange }: Props) {
         )}
       </div>
 
+      {settingsOpen && (
+        <SettingsSheet
+          settings={aiSettings}
+          onSave={saveSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
       {editingScript && (
         <ScriptSheet
           script={editingScript}
           parts={parts}
+          settings={aiSettings}
           onSave={saveScriptSource}
+          onOpenSettings={() => setSettingsOpen(true)}
           onClose={() => setEditingScriptId(null)}
         />
       )}

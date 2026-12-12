@@ -1,4 +1,4 @@
-import { ChevronLeftIcon, RedoIcon, UndoIcon } from './icons'
+import { ChevronLeftIcon, GearIcon, RedoIcon, UndoIcon } from './icons'
 
 type Props = {
   name: string
@@ -9,6 +9,7 @@ type Props = {
   onUndo: () => void
   onRedo: () => void
   onPublish: () => void
+  onSettings: () => void
 }
 
 export function TopBar({
@@ -20,6 +21,7 @@ export function TopBar({
   onUndo,
   onRedo,
   onPublish,
+  onSettings,
 }: Props) {
   return (
     <header className="topbar">
@@ -45,6 +47,9 @@ export function TopBar({
         aria-label="Redo"
       >
         <RedoIcon size={20} />
+      </button>
+      <button className="icon-btn history-btn" onClick={onSettings} aria-label="Settings">
+        <GearIcon size={19} />
       </button>
       <button className="publish-btn" onClick={onPublish}>
         Publish

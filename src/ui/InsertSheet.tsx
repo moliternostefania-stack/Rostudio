@@ -9,6 +9,8 @@ type Props = {
   /** What the last insert in this place used. */
   last: InsertSettings
   onPick: (next: InsertSettings) => void
+  /** Builds the parts the words ask for and says what it built. */
+  onBuild: (task: string) => string
   onClose: () => void
 }
 
@@ -18,11 +20,19 @@ const SIZES: { axis: 0 | 1 | 2; key: string; label: string }[] = [
   { axis: 2, key: 'Z', label: 'Insert depth' },
 ]
 
-export function InsertSheet({ shape, last, onPick, onClose }: Props) {
+export function InsertSheet({ shape, last, onPick, onBuild, onClose }: Props) {
   // The sheet opens on the place's last choices, and the shape it is armed with.
   const [draft, setDraft] = useState<InsertSettings>(() =>
     shape && shape !== last.shape ? { ...last, shape } : { ...last },
   )
+  const [words, setWords] = useState('')
+  const [built, setBuilt] = useState('')
+
+  const build = () => {
+    const task = words.trim()
+    if (task === '') return
+    setBuilt(onBuild(task))
+  }
 
   const setSize = (axis: 0 | 1 | 2, raw: string) => {
     const value = Number(raw)
@@ -34,12 +44,50 @@ export function InsertSheet({ shape, last, onPick, onClose }: Props) {
 
   return (
     <div className="sheet-wrap" onClick={onClose} role="presentation">
-      <section className="sheet" onClick={(event) => event.stopPropagation()}>
+      <section
+        className="sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Insert part"
+        onClick={(event) => event.stopPropagation()}
+      >
         <h2>Insert part</h2>
         <p>
           Pick a shape, then tap the ground to place it. The size, colour and material stay
           from your last part in this place. Parts snap to a 4-stud grid.
         </p>
+
+        <section className="insert-group">
+          <h3>Build from words</h3>
+          <div className="ai-ask">
+            <input
+              aria-label="Describe parts"
+              placeholder="e.g. a red 8x1x8 block, a blue neon ball, 3 metal pipes"
+              value={words}
+              maxLength={200}
+              onChange={(event) => setWords(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  build()
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="ai-do"
+              onClick={build}
+              disabled={words.trim() === ''}
+            >
+              Build
+            </button>
+          </div>
+          {built !== '' && (
+            <p className="sheet-note" role="status">
+              Added {built}. Undo takes it back.
+            </p>
+          )}
+        </section>
 
         <section className="insert-group">
           <h3>Size · studs</h3>
