@@ -741,6 +741,16 @@ test('Studio AI settings save a Gemini key and model, and show the API error', a
             displayName: 'Text Embedding',
             supportedGenerationMethods: ['embedContent'],
           },
+          {
+            name: 'models/gemini-3.8-flash-tts',
+            displayName: 'Gemini 3.8 Flash TTS',
+            supportedGenerationMethods: ['generateContent'],
+          },
+          {
+            name: 'models/gemini-3.8-flash-image',
+            displayName: 'Gemini 3.8 Flash Image',
+            supportedGenerationMethods: ['generateContent'],
+          },
         ],
       }),
     })
@@ -754,8 +764,10 @@ test('Studio AI settings save a Gemini key and model, and show the API error', a
   await settings.getByRole('button', { name: 'Load models from Gemini' }).click()
   const model = settings.getByLabel('AI model')
   await expect(model.getByRole('option', { name: 'Gemini 4 Argon' })).toHaveCount(1)
-  // A model that cannot write text is not offered.
+  // A model that cannot write text is not offered, and neither is speech or pictures.
   await expect(model.getByRole('option', { name: 'Text Embedding' })).toHaveCount(0)
+  await expect(model.getByRole('option', { name: 'Gemini 3.8 Flash TTS' })).toHaveCount(0)
+  await expect(model.getByRole('option', { name: 'Gemini 3.8 Flash Image' })).toHaveCount(0)
   await model.selectOption('gemini-4-argon')
   await settings.getByRole('button', { name: 'Done', exact: true }).click()
 
@@ -785,6 +797,62 @@ test('Studio AI settings save a Gemini key and model, and show the API error', a
   await expect(alert).toContainText('API key not valid. Please pass a valid API key.')
   await expect(alert).toContainText('Open Settings')
   expect(asked).toContain('models/gemini-4-argon:generateContent')
+})
+
+test('a refused thinking setting is retried, and a dead model names its replacement', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Gemini' }).click()
+  await settings.getByLabel('Gemini API key').fill('real-key')
+  await settings.getByRole('button', { name: 'Save key' }).click()
+  await settings.getByRole('button', { name: 'Done', exact: true }).click()
+
+  const bodies: { generationConfig?: { thinkingConfig?: unknown } }[] = []
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: GEMINI_CORSHeaders })
+      return
+    }
+    bodies.push(route.request().postDataJSON())
+    if (bodies.length === 1) {
+      // The first ask carries a thinking budget; this model refuses it.
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        headers: GEMINI_CORSHeaders,
+        body: JSON.stringify({
+          error: { code: 400, message: 'Thinking is not supported for this model.' },
+        }),
+      })
+      return
+    }
+    await route.fulfill({
+      status: 404,
+      contentType: 'application/json',
+      headers: GEMINI_CORSHeaders,
+      body: JSON.stringify({
+        error: {
+          code: 404,
+          message:
+            'models/gemini-flash-latest is not found for API version v1beta, or is not supported for generateContent. Please update your code to use models/gemini-3.8-flash for the latest features.',
+        },
+      }),
+    })
+  })
+
+  const editor = await openScriptEditor(page)
+  await editor.getByLabel('Ask Studio AI').fill('print hello')
+  await editor.getByRole('button', { name: 'Do it' }).click()
+
+  // The retry drops only the thinking setting, and Google's suggested model shows.
+  await expect(editor.getByRole('alert')).toContainText('Gemini suggests gemini-3.8-flash')
+  expect(bodies).toHaveLength(2)
+  expect(bodies[0].generationConfig?.thinkingConfig).toEqual({ thinkingBudget: 0 })
+  expect(bodies[1].generationConfig?.thinkingConfig).toBeUndefined()
+  await expect(editor.getByLabel('Script code')).toHaveValue('')
 })
 
 test('the Insert sheet builds a part from plain words', async ({ page }) => {

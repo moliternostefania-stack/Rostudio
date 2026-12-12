@@ -291,10 +291,17 @@ function errorMessage(status: number, body: GeminiError | null): string {
     return `${said ?? 'This key is not allowed to use that model.'} Check the key and model in Settings.`
   }
   if (status === 404) {
+    // Gemini names the model it wants new keys to use instead.
+    const hint = said?.match(/use models\/([A-Za-z0-9._-]+)/)?.[1]
+    if (hint) return `Gemini suggests ${hint} instead. Open Settings and pick it.`
     return `${said ?? 'That model is not available.'} Open Settings and tap Load models from Gemini.`
   }
   if (status === 429) {
-    return `${said ?? 'Too many asks for this key.'} Wait a minute, then try again.`
+    // A daily limit needs another model; a per-minute limit needs a short wait.
+    if (/limit: 0|per day/i.test(said ?? '')) {
+      return 'The free tier has no quota for that model today. Open Settings and pick another model.'
+    }
+    return 'Too many asks for this key. Wait a minute and try again.'
   }
   if (status >= 500) {
     return `Gemini is having trouble (${status}). Try again in a moment.`
@@ -314,6 +321,36 @@ function networkError(failure: unknown): Error {
     return new Error('The AI call took too long. Try again.')
   }
   return new Error('Cannot reach Gemini from this device. Check the internet and try again.')
+}
+
+/**
+ * Posts one ask. Flash models can spend a long time thinking, so thinking is
+ * turned off; a model that refuses that setting gets the same ask without it.
+ */
+async function generate(
+  key: string,
+  model: string,
+  body: (thinking: boolean) => unknown,
+  timeoutMs: number,
+): Promise<Response> {
+  const post = async (thinking: boolean) => {
+    try {
+      return await fetch(`${API_ROOT}/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify(body(thinking)),
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+    } catch (failure) {
+      throw networkError(failure)
+    }
+  }
+  const first = await post(true)
+  if (first.status !== 400) return first
+  const said = (await first.clone().json().catch(() => null)) as GeminiError | null
+  if (!/thinking/i.test(said?.error?.message ?? '')) return first
+  await first.body?.cancel()
+  return post(false)
 }
 
 /** Asks Gemini for the text of a reply, and ignores the model's thinking notes. */
@@ -340,12 +377,25 @@ function replyText(reply: GeminiReply): string {
 }
 
 /** The models this key can write text with, from the live Gemini list. */
+/** Models that never write code text: pictures, speech, music and side tools. */
+const NOT_CODE = /tts|image|lyria|transcribe|robotics|computer-use|deep-research|antigravity|embedding|gemma|nano-banana/i
+
+/** The three aliases lead the picker; the newest version follows them. */
+function rankModel(id: string): number {
+  if (id === 'gemini-flash-latest') return 4000
+  if (id === 'gemini-pro-latest') return 3900
+  if (id === 'gemini-flash-lite-latest') return 3800
+  const version = Number(id.match(/^gemini-(\d+(?:\.\d+)?)/)?.[1] ?? 0)
+  return version * 100
+}
+
+/** The models this key can write text with, newest first. */
 export async function listModels(key: string): Promise<AiModel[]> {
   let response: Response
   try {
     response = await fetch(`${API_ROOT}/models?pageSize=200`, {
       headers: { 'x-goog-api-key': key },
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(45_000),
     })
   } catch (failure) {
     throw networkError(failure)
@@ -364,7 +414,8 @@ export async function listModels(key: string): Promise<AiModel[]> {
       id: (model.name ?? '').replace(/^models\//, ''),
       label: model.displayName ?? (model.name ?? '').replace(/^models\//, ''),
     }))
-    .filter((model) => model.id !== '')
+    .filter((model) => model.id !== '' && !NOT_CODE.test(model.id))
+    .sort((a, b) => rankModel(b.id) - rankModel(a.id))
   if (models.length === 0) {
     throw new Error('This key sees no models that write text. Check it in Google AI Studio.')
   }
@@ -373,22 +424,20 @@ export async function listModels(key: string): Promise<AiModel[]> {
 
 /** Sends one tiny ask, so Settings can say if the key and model work. */
 export async function testAiKey(key: string, model: string): Promise<void> {
-  let response: Response
-  try {
-    response = await fetch(`${API_ROOT}/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: 'Reply with the word ready.' }] }],
-        generationConfig: { maxOutputTokens: 64 },
-      }),
-      signal: AbortSignal.timeout(25_000),
-    })
-  } catch (failure) {
-    throw networkError(failure)
-  }
+  const response = await generate(
+    key,
+    model,
+    (thinking) => ({
+      contents: [{ role: 'user', parts: [{ text: 'Reply with the word ready.' }] }],
+      generationConfig: {
+        maxOutputTokens: 256,
+        ...(thinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+      },
+    }),
+    90_000,
+  )
   if (!response.ok) throw await fail(response)
-  replyText((await response.json()) as GeminiReply)
+  await response.body?.cancel()
 }
 
 type Ask = {
@@ -405,24 +454,20 @@ export async function askStudioAi({ prompt, key, model, script, parts }: Ask): P
   const context =
     `Script: ${script.name} (${script.kind}). ` +
     `Workspace parts: ${names.length > 0 ? names.join(', ') : 'none'}.`
-  let response: Response
-  try {
-    response = await fetch(`${API_ROOT}/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': key,
+  const response = await generate(
+    key,
+    model,
+    (thinking) => ({
+      systemInstruction: { parts: [{ text: SYSTEM }] },
+      contents: [{ role: 'user', parts: [{ text: `${context}\nTask: ${prompt.trim()}` }] }],
+      generationConfig: {
+        temperature: 0.35,
+        maxOutputTokens: 8192,
+        ...(thinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
       },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM }] },
-        contents: [{ role: 'user', parts: [{ text: `${context}\nTask: ${prompt.trim()}` }] }],
-        generationConfig: { temperature: 0.35, maxOutputTokens: 8192 },
-      }),
-      signal: AbortSignal.timeout(60_000),
-    })
-  } catch (failure) {
-    throw networkError(failure)
-  }
+    }),
+    120_000,
+  )
 
   if (!response.ok) throw await fail(response)
 
@@ -434,6 +479,9 @@ export async function askStudioAi({ prompt, key, model, script, parts }: Ask): P
 /** A reply can still arrive in a fence; show only the code inside it. */
 export function stripCodeFences(text: string): string {
   const trimmed = text.trim()
-  const fenced = trimmed.match(/^```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n?```$/)
-  return (fenced?.[1] ?? trimmed).trim()
+  const whole = trimmed.match(/^```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n?```$/)
+  if (whole) return whole[1].trim()
+  // Some replies put a fence under one line of prose, or leave it unclosed.
+  const any = trimmed.match(/```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)(?:\n?```|$)/)
+  return (any?.[1] ?? trimmed).trim()
 }
