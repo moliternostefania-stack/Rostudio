@@ -761,14 +761,19 @@ test('Studio AI settings save a Gemini key and model, and show the API error', a
   await settings.getByRole('button', { name: 'Save key' }).click()
   await expect(settings.getByRole('button', { name: 'Remove key' })).toBeVisible()
 
-  await settings.getByRole('button', { name: 'Load models from Gemini' }).click()
-  const model = settings.getByLabel('AI model')
-  await expect(model.getByRole('option', { name: 'Gemini 4 Argon' })).toHaveCount(1)
+  // The list loads by itself once the key is saved.
+  await expect(settings.getByRole('status')).toContainText('models loaded')
+  const models = settings.getByRole('list', { name: 'Models' })
+  await expect(models.getByRole('button', { name: /Gemini 4 Argon/ })).toHaveCount(1)
   // A model that cannot write text is not offered, and neither is speech or pictures.
-  await expect(model.getByRole('option', { name: 'Text Embedding' })).toHaveCount(0)
-  await expect(model.getByRole('option', { name: 'Gemini 3.8 Flash TTS' })).toHaveCount(0)
-  await expect(model.getByRole('option', { name: 'Gemini 3.8 Flash Image' })).toHaveCount(0)
-  await model.selectOption('gemini-4-argon')
+  await expect(models.getByRole('button', { name: /Text Embedding/ })).toHaveCount(0)
+  await expect(models.getByRole('button', { name: /Flash TTS/ })).toHaveCount(0)
+  await expect(models.getByRole('button', { name: /Flash Image/ })).toHaveCount(0)
+  await models.getByRole('button', { name: /Gemini 4 Argon/ }).click()
+  await expect(models.getByRole('button', { name: /Gemini 4 Argon/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
   await settings.getByRole('button', { name: 'Done', exact: true }).click()
 
   // The real API's own words reach the writer, and the chosen model is used.
@@ -853,6 +858,85 @@ test('a refused thinking setting is retried, and a dead model names its replacem
   expect(bodies[0].generationConfig?.thinkingConfig).toEqual({ thinkingBudget: 0 })
   expect(bodies[1].generationConfig?.thinkingConfig).toBeUndefined()
   await expect(editor.getByLabel('Script code')).toHaveValue('')
+})
+
+test('Settings loads models by itself, with tags, search and filters', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: GEMINI_CORSHeaders })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: GEMINI_CORSHeaders,
+      body: JSON.stringify({
+        models: [
+          ['gemini-flash-latest', 'Gemini Flash Latest'],
+          ['gemini-flash-lite-latest', 'Gemini Flash-Lite Latest'],
+          ['gemini-pro-latest', 'Gemini Pro Latest'],
+          ['gemini-3.8-flash', 'Gemini 3.8 Flash'],
+          ['gemini-4-carbon', 'Gemini 4 Carbon'],
+          ['gemini-3.1-pro-preview', 'Gemini 3.1 Pro Preview'],
+        ].map(([id, label]) => ({
+          name: `models/${id}`,
+          displayName: label,
+          supportedGenerationMethods: ['generateContent'],
+        })),
+      }),
+    })
+  })
+
+  // A saved key loads the whole list as soon as Settings opens.
+  await page.getByRole('button', { name: 'Settings' }).click()
+  let settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Gemini' }).click()
+  await settings.getByLabel('Gemini API key').fill('test-key')
+  await settings.getByRole('button', { name: 'Save key' }).click()
+  await expect(settings.getByRole('status')).toContainText('models loaded')
+  await settings.getByRole('button', { name: 'Done', exact: true }).click()
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  settings = page.getByRole('dialog', { name: 'Settings' })
+  const models = settings.getByRole('list', { name: 'Models' })
+  await expect(models.getByRole('button', { name: /Gemini 3.1 Pro Preview/ })).toBeVisible()
+
+  // Each row says if the model is free, paid or a preview.
+  const flash = models.getByRole('button', { name: /Gemini 3.8 Flash/ })
+  await expect(flash.getByText('Free', { exact: true })).toBeVisible()
+  const carbon = models.getByRole('button', { name: /Gemini 4 Carbon/ })
+  await expect(carbon.getByText('Paid', { exact: true })).toBeVisible()
+  const preview = models.getByRole('button', { name: /Gemini 3.1 Pro Preview/ })
+  await expect(preview.getByText('Preview', { exact: true })).toBeVisible()
+
+  // Search narrows the list.
+  await settings.getByLabel('Search models').fill('flash')
+  await expect(flash).toBeVisible()
+  await expect(carbon).toHaveCount(0)
+  await settings.getByLabel('Search models').fill('')
+
+  // Filters show one tag at a time.
+  await settings.getByRole('button', { name: 'Paid', exact: true }).click()
+  await expect(carbon).toBeVisible()
+  await expect(flash).toHaveCount(0)
+  await settings.getByRole('button', { name: 'Free', exact: true }).click()
+  await expect(flash).toBeVisible()
+  await expect(carbon).toHaveCount(0)
+  await settings.getByRole('button', { name: 'All', exact: true }).click()
+  await expect(carbon).toBeVisible()
+
+  // A tapped row becomes the chosen model, and it is kept.
+  await carbon.click()
+  await expect(carbon).toHaveAttribute('aria-pressed', 'true')
+  await settings.getByRole('button', { name: 'Done', exact: true }).click()
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await expect(
+    page
+      .getByRole('dialog', { name: 'Settings' })
+      .getByRole('list', { name: 'Models' })
+      .getByRole('button', { name: /Gemini 4 Carbon/ }),
+  ).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('the Insert sheet builds a part from plain words', async ({ page }) => {

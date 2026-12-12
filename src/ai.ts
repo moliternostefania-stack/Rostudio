@@ -10,6 +10,21 @@ const API_ROOT = 'https://generativelanguage.googleapis.com/v1beta'
 /** A model this app can ask for text. */
 export type AiModel = { id: string; label: string }
 
+/** A short label on a model row, so the list can be read at a glance. */
+export type ModelTag = 'Free' | 'Paid' | 'Preview'
+
+/**
+ * Free and Paid come from the model family, not from Google's price list: every
+ * Flash model has a free tier, and Pro and the top models need a paid plan on
+ * most keys. The Settings sheet says this in one line.
+ */
+export function modelTags(id: string): ModelTag[] {
+  const tags: ModelTag[] = []
+  if (id.includes('preview')) tags.push('Preview')
+  tags.push(id.includes('flash') ? 'Free' : 'Paid')
+  return tags
+}
+
 /**
  * The models offered before the live list is loaded. These three are stable
  * aliases that point at the newest release of each size, so they keep working.

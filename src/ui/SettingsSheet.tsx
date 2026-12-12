@@ -1,12 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BEST_MODELS,
   listModels,
   loadAiKey,
+  modelTags,
   saveAiKey,
   testAiKey,
   type AiModel,
   type AiSettings,
+  type ModelTag,
 } from '../ai'
 import { CloseIcon } from './icons'
 
@@ -15,6 +17,15 @@ type Props = {
   onSave: (next: AiSettings) => void
   onClose: () => void
 }
+
+type Filter = 'all' | 'free' | 'paid' | 'preview'
+
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'free', label: 'Free' },
+  { id: 'paid', label: 'Paid' },
+  { id: 'preview', label: 'Preview' },
+]
 
 /**
  * The AI settings: which helper writes the code, the free key, and the model.
@@ -26,17 +37,60 @@ export function SettingsSheet({ settings, onSave, onClose }: Props) {
   const [key, setKey] = useState(loadAiKey)
   const [draft, setDraft] = useState('')
   const [models, setModels] = useState<AiModel[]>(BEST_MODELS)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
   const [busy, setBusy] = useState<'' | 'models' | 'test'>('')
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
+  /** A saved key asks Gemini for the list once, as soon as the sheet opens. */
+  const asked = useRef(false)
 
   const choose = (next: AiSettings) => {
     setMode(next.mode)
     setModel(next.model)
     onSave(next)
     setError('')
-    setNote('')
   }
+
+  const loadModels = async () => {
+    if (key === '' || busy !== '') {
+      if (key === '') setError('Save your Gemini key first.')
+      return
+    }
+    setBusy('models')
+    setError('')
+    setNote('Loading models…')
+    try {
+      const found = await listModels(key)
+      setModels(found)
+      if (!found.some((entry) => entry.id === model)) choose({ mode: 'gemini', model: found[0].id })
+      setNote(`${found.length} models loaded.`)
+    } catch (failure) {
+      setNote('')
+      setError(failure instanceof Error ? failure.message : 'Could not load the models.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  // Opening Settings in Gemini mode with a key shows the live list at once.
+  useEffect(() => {
+    if (mode !== 'gemini' || key === '' || asked.current) return
+    asked.current = true
+    void loadModels()
+    // loadModels reads the state above; the guard keeps one ask per opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, key])
+
+  const shown = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return models.filter((entry) => {
+      const tags: ModelTag[] = modelTags(entry.id)
+      if (filter !== 'all' && !tags.some((tag) => tag.toLowerCase() === filter)) return false
+      if (needle === '') return true
+      return `${entry.label} ${entry.id}`.toLowerCase().includes(needle)
+    })
+  }, [models, query, filter])
 
   const saveKey = () => {
     const next = draft.trim()
@@ -53,26 +107,6 @@ export function SettingsSheet({ settings, onSave, onClose }: Props) {
     setKey('')
     setError('')
     setNote('Key removed.')
-  }
-
-  const loadModels = async () => {
-    if (key === '' || busy !== '') {
-      setError('Save your Gemini key first.')
-      return
-    }
-    setBusy('models')
-    setError('')
-    setNote('')
-    try {
-      const found = await listModels(key)
-      setModels(found)
-      if (!found.some((entry) => entry.id === model)) choose({ mode: 'gemini', model: found[0].id })
-      setNote(`${found.length} models loaded.`)
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not load the models.')
-    } finally {
-      setBusy('')
-    }
   }
 
   const checkKey = async () => {
@@ -175,28 +209,61 @@ export function SettingsSheet({ settings, onSave, onClose }: Props) {
               </a>
             </p>
 
-            <label className="settings-field">
+            <div className="settings-field">
               <span>AI model</span>
-              <select
-                aria-label="AI model"
-                value={model}
-                onChange={(event) => choose({ mode, model: event.target.value })}
-              >
-                {models.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <input
+                type="search"
+                aria-label="Search models"
+                placeholder="Search by name, e.g. flash or pro"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
+            <div className="settings-filters" role="group" aria-label="Model filters">
+              {FILTERS.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  aria-pressed={filter === entry.id}
+                  onClick={() => setFilter(entry.id)}
+                >
+                  {entry.label}
+                </button>
+              ))}
+            </div>
+
+            <ul className="model-list" role="list" aria-label="Models">
+              {shown.map((entry) => (
+                <li key={entry.id}>
+                  <button
+                    type="button"
+                    className="model-row"
+                    aria-pressed={entry.id === model}
+                    onClick={() => choose({ mode, model: entry.id })}
+                  >
+                    <span className="model-name">{entry.label}</span>
+                    <span className="model-id">{entry.id}</span>
+                    <span className="model-tags">
+                      {modelTags(entry.id).map((tag) => (
+                        <span className="model-tag" data-tag={tag} key={tag}>
+                          {tag}
+                        </span>
+                      ))}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {shown.length === 0 && <p className="settings-hint">No model matches that search.</p>}
+
             <div className="settings-row">
               <button type="button" onClick={() => void loadModels()} disabled={busy !== ''}>
-                {busy === 'models' ? 'Loading…' : 'Load models from Gemini'}
+                {busy === 'models' ? 'Loading…' : 'Refresh models'}
               </button>
             </div>
             <p className="settings-hint">
-              Load models lists every model your key can write text with, so the picker always
-              offers the newest ones.
+              Every model your key can write text with is listed. Free and Paid come from the model
+              family; Google sets the real limits.
             </p>
           </>
         )}
