@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   BEST_MODELS,
   listModels,
   loadAiKey,
+  loadUnavailableModels,
   modelTags,
   saveAiKey,
   testAiKey,
   type AiModel,
   type AiSettings,
-  type ModelTag,
 } from '../ai'
 import { CloseIcon } from './icons'
 
@@ -18,13 +18,14 @@ type Props = {
   onClose: () => void
 }
 
-type Filter = 'all' | 'free' | 'paid' | 'preview'
+type Filter = 'all' | 'free' | 'paid' | 'preview' | 'unavailable'
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'free', label: 'Free' },
   { id: 'paid', label: 'Paid' },
   { id: 'preview', label: 'Preview' },
+  { id: 'unavailable', label: 'Not available' },
 ]
 
 /**
@@ -42,8 +43,8 @@ export function SettingsSheet({ settings, onSave, onClose }: Props) {
   const [busy, setBusy] = useState<'' | 'models' | 'test'>('')
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
-  /** A saved key asks Gemini for the list once, as soon as the sheet opens. */
-  const asked = useRef(false)
+  /** Models that answered 404 for this key on this device. */
+  const [unavailable, setUnavailable] = useState(loadUnavailableModels)
 
   const choose = (next: AiSettings) => {
     setMode(next.mode)
@@ -60,10 +61,16 @@ export function SettingsSheet({ settings, onSave, onClose }: Props) {
     setBusy('models')
     setError('')
     setNote('Loading models…')
+    const marked = loadUnavailableModels()
+    setUnavailable(marked)
     try {
       const found = await listModels(key)
       setModels(found)
-      if (!found.some((entry) => entry.id === model)) choose({ mode: 'gemini', model: found[0].id })
+      // A marked model is never chosen again: move to the first usable one.
+      const usable = found.find((entry) => !marked.includes(entry.id))
+      if (!found.some((entry) => entry.id === model) || marked.includes(model)) {
+        if (usable) choose({ mode: 'gemini', model: usable.id })
+      }
       setNote(`${found.length} models loaded.`)
     } catch (failure) {
       setNote('')
@@ -75,27 +82,31 @@ export function SettingsSheet({ settings, onSave, onClose }: Props) {
 
   // Opening Settings in Gemini mode with a key shows the live list at once.
   useEffect(() => {
-    if (mode !== 'gemini' || key === '' || asked.current) return
-    asked.current = true
+    if (mode !== 'gemini' || key === '') return
     void loadModels()
-    // loadModels reads the state above; the guard keeps one ask per opening.
+    // loadModels reads the state above; the key and the mode are what change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, key])
 
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return models.filter((entry) => {
-      const tags: ModelTag[] = modelTags(entry.id)
-      if (filter !== 'all' && !tags.some((tag) => tag.toLowerCase() === filter)) return false
+      if (filter === 'unavailable') {
+        if (!unavailable.includes(entry.id)) return false
+      } else if (filter !== 'all') {
+        const tags = modelTags(entry.id)
+        if (!tags.some((tag) => tag.toLowerCase() === filter)) return false
+      }
       if (needle === '') return true
       return `${entry.label} ${entry.id}`.toLowerCase().includes(needle)
     })
-  }, [models, query, filter])
+  }, [models, query, filter, unavailable])
 
   const saveKey = () => {
     const next = draft.trim()
     if (next === '') return
     saveAiKey(next)
+    setUnavailable(loadUnavailableModels())
     setKey(next)
     setDraft('')
     setError('')
@@ -104,6 +115,7 @@ export function SettingsSheet({ settings, onSave, onClose }: Props) {
 
   const removeKey = () => {
     saveAiKey('')
+    setUnavailable([])
     setKey('')
     setError('')
     setNote('Key removed.')
@@ -119,8 +131,10 @@ export function SettingsSheet({ settings, onSave, onClose }: Props) {
     setNote('')
     try {
       await testAiKey(key, model)
+      setUnavailable(loadUnavailableModels())
       setNote('The key and model work.')
     } catch (failure) {
+      setUnavailable(loadUnavailableModels())
       setError(failure instanceof Error ? failure.message : 'The key test failed.')
     } finally {
       setBusy('')
@@ -233,26 +247,31 @@ export function SettingsSheet({ settings, onSave, onClose }: Props) {
             </div>
 
             <ul className="model-list" role="list" aria-label="Models">
-              {shown.map((entry) => (
-                <li key={entry.id}>
-                  <button
-                    type="button"
-                    className="model-row"
-                    aria-pressed={entry.id === model}
-                    onClick={() => choose({ mode, model: entry.id })}
-                  >
-                    <span className="model-name">{entry.label}</span>
-                    <span className="model-id">{entry.id}</span>
-                    <span className="model-tags">
-                      {modelTags(entry.id).map((tag) => (
-                        <span className="model-tag" data-tag={tag} key={tag}>
-                          {tag}
-                        </span>
-                      ))}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {shown.map((entry) => {
+                const gone = unavailable.includes(entry.id)
+                const tags = [...modelTags(entry.id), ...(gone ? ['Not available'] : [])]
+                return (
+                  <li key={entry.id}>
+                    <button
+                      type="button"
+                      className="model-row"
+                      aria-pressed={entry.id === model}
+                      disabled={gone}
+                      onClick={() => choose({ mode, model: entry.id })}
+                    >
+                      <span className="model-name">{entry.label}</span>
+                      <span className="model-id">{entry.id}</span>
+                      <span className="model-tags">
+                        {tags.map((tag) => (
+                          <span className="model-tag" data-tag={tag} key={tag}>
+                            {tag}
+                          </span>
+                        ))}
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
             </ul>
             {shown.length === 0 && <p className="settings-hint">No model matches that search.</p>}
 
@@ -263,7 +282,8 @@ export function SettingsSheet({ settings, onSave, onClose }: Props) {
             </div>
             <p className="settings-hint">
               Every model your key can write text with is listed. Free and Paid come from the model
-              family; Google sets the real limits.
+              family; Google sets the real limits. A model that says it is not there is marked Not
+              available and cannot be picked again with this key.
             </p>
           </>
         )}

@@ -939,6 +939,94 @@ test('Settings loads models by itself, with tags, search and filters', async ({ 
   ).toHaveAttribute('aria-pressed', 'true')
 })
 
+test('a model that answers 404 is remembered and marked not available', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: GEMINI_CORSHeaders })
+      return
+    }
+    if (route.request().method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: GEMINI_CORSHeaders,
+        body: JSON.stringify({
+          models: [
+            ['gemini-flash-latest', 'Gemini Flash Latest'],
+            ['gemini-4-argon', 'Gemini 4 Argon'],
+          ].map(([id, label]) => ({
+            name: `models/${id}`,
+            displayName: label,
+            supportedGenerationMethods: ['generateContent'],
+          })),
+        }),
+      })
+      return
+    }
+    await route.fulfill({
+      status: 404,
+      contentType: 'application/json',
+      headers: GEMINI_CORSHeaders,
+      body: JSON.stringify({
+        error: {
+          code: 404,
+          message: 'models/gemini-4-argon is not found for API version v1beta.',
+        },
+      }),
+    })
+  })
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  let settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Gemini' }).click()
+  await settings.getByLabel('Gemini API key').fill('first-key')
+  await settings.getByRole('button', { name: 'Save key' }).click()
+  await expect(settings.getByRole('status')).toContainText('models loaded')
+  await settings
+    .getByRole('list', { name: 'Models' })
+    .getByRole('button', { name: /Gemini 4 Argon/ })
+    .click()
+  await settings.getByRole('button', { name: 'Done', exact: true }).click()
+
+  const editor = await openScriptEditor(page)
+  await editor.getByLabel('Ask Studio AI').fill('print hello')
+  await editor.getByRole('button', { name: 'Do it' }).click()
+  await expect(editor.getByRole('alert')).toContainText('models/gemini-4-argon is not found')
+  await expect(editor.getByRole('alert')).toContainText('Open Settings and pick another model')
+  await editor.getByRole('button', { name: 'Close script' }).click()
+
+  // The dead model is marked, and the choice moves to a model that works.
+  await page.getByRole('button', { name: 'Settings' }).click()
+  settings = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settings.getByRole('status')).toContainText('models loaded')
+  const models = settings.getByRole('list', { name: 'Models' })
+  const dead = models.getByRole('button', { name: /Gemini 4 Argon/ })
+  await expect(dead.getByText('Not available', { exact: true })).toBeVisible()
+  await expect(dead).toBeDisabled()
+  await expect(dead).not.toHaveAttribute('aria-pressed', 'true')
+  await settings.getByRole('button', { name: 'Not available', exact: true }).click()
+  await expect(dead).toBeVisible()
+  await expect(models.getByRole('button', { name: /Gemini Flash Latest/ })).toHaveCount(0)
+  await settings.getByRole('button', { name: 'All', exact: true }).click()
+
+  // The mark is kept on this device between openings.
+  expect(
+    await page.evaluate(
+      () => JSON.parse(localStorage.getItem('rostudio.aiUnavailable') ?? '[]') as string[],
+    ),
+  ).toContain('gemini-4-argon')
+
+  // A different key starts with a clean list.
+  await settings.getByLabel('Gemini API key').fill('second-key')
+  await settings.getByRole('button', { name: 'Save key' }).click()
+  await expect(settings.getByRole('status')).toContainText('models loaded')
+  await expect(models.getByRole('button', { name: /Gemini 4 Argon/ })).toBeEnabled()
+  await expect(
+    models.getByRole('button', { name: /Gemini Flash Latest/ }),
+  ).toHaveAttribute('aria-pressed', 'true')
+})
+
 test('the Insert sheet builds a part from plain words', async ({ page }) => {
   await newPlaceWithBlock(page)
   await page.getByRole('button', { name: 'Insert part' }).click()

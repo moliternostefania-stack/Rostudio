@@ -5,6 +5,8 @@ import type { Part, PartMaterial, PartShape, ScriptItem, Vec3 } from './types'
 const KEY_STORAGE = 'rostudio.aiKey'
 /** Which helper writes the code, and which model when the key is used. */
 const SETTINGS_STORAGE = 'rostudio.aiSettings'
+/** Model ids that answered 404 for the saved key on this device. */
+const UNAVAILABLE_STORAGE = 'rostudio.aiUnavailable'
 const API_ROOT = 'https://generativelanguage.googleapis.com/v1beta'
 
 /** A model this app can ask for text. */
@@ -63,11 +65,47 @@ export function loadAiKey(): string {
 }
 
 export function saveAiKey(key: string): void {
+  const next = key.trim()
   try {
-    localStorage.setItem(KEY_STORAGE, key.trim())
+    const previous = localStorage.getItem(KEY_STORAGE) ?? ''
+    localStorage.setItem(KEY_STORAGE, next)
+    // The 404 marks belong to one key. A different key starts with a clean list.
+    if (next !== previous) localStorage.removeItem(UNAVAILABLE_STORAGE)
   } catch {
     // Storage can be blocked; the key still works for this session.
   }
+}
+
+/** The model ids that answered 404 for the saved key on this device. */
+export function loadUnavailableModels(): string[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(UNAVAILABLE_STORAGE) ?? '[]') as unknown
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function saveUnavailableModels(ids: string[]): void {
+  try {
+    localStorage.setItem(UNAVAILABLE_STORAGE, JSON.stringify(ids))
+  } catch {
+    // Storage can be blocked; the mark then lasts for this session only.
+  }
+}
+
+/** A model that answered 404 is not offered again for this key. */
+export function rememberUnavailableModel(id: string): void {
+  const ids = loadUnavailableModels()
+  if (ids.includes(id)) return
+  saveUnavailableModels([...ids, id])
+}
+
+/** A model that answered again is available: clear its old 404 mark. */
+export function forgetUnavailableModel(id: string): void {
+  const ids = loadUnavailableModels()
+  if (!ids.includes(id)) return
+  saveUnavailableModels(ids.filter((entry) => entry !== id))
 }
 
 export function loadAiSettings(): AiSettings {
@@ -309,7 +347,7 @@ function errorMessage(status: number, body: GeminiError | null): string {
     // Gemini names the model it wants new keys to use instead.
     const hint = said?.match(/use models\/([A-Za-z0-9._-]+)/)?.[1]
     if (hint) return `Gemini suggests ${hint} instead. Open Settings and pick it.`
-    return `${said ?? 'That model is not available.'} Open Settings and tap Load models from Gemini.`
+    return `${said ?? 'That model is not available.'} Open Settings and pick another model.`
   }
   if (status === 429) {
     // A daily limit needs another model; a per-minute limit needs a short wait.
@@ -328,6 +366,12 @@ function errorMessage(status: number, body: GeminiError | null): string {
 async function fail(response: Response): Promise<Error> {
   const body = (await response.json().catch(() => null)) as GeminiError | null
   return new Error(errorMessage(response.status, body))
+}
+
+/** A failed ask, with the model remembered when the API says it is not there. */
+async function failModel(response: Response, model: string): Promise<Error> {
+  if (response.status === 404) rememberUnavailableModel(model)
+  return fail(response)
 }
 
 /** The errors the browser throws when the request never reaches Google. */
@@ -451,7 +495,8 @@ export async function testAiKey(key: string, model: string): Promise<void> {
     }),
     90_000,
   )
-  if (!response.ok) throw await fail(response)
+  if (!response.ok) throw await failModel(response, model)
+  forgetUnavailableModel(model)
   await response.body?.cancel()
 }
 
@@ -484,7 +529,8 @@ export async function askStudioAi({ prompt, key, model, script, parts }: Ask): P
     120_000,
   )
 
-  if (!response.ok) throw await fail(response)
+  if (!response.ok) throw await failModel(response, model)
+  forgetUnavailableModel(model)
 
   const code = stripCodeFences(replyText((await response.json()) as GeminiReply))
   if (code.trim() === '') throw new Error('The AI sent no code. Try a simpler ask.')

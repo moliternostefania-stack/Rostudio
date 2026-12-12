@@ -1083,14 +1083,19 @@ button {
 
 .settings-filters {
   display: flex;
+  flex-wrap: nowrap;
   gap: 6px;
   margin-top: 8px;
+  padding-bottom: 2px;
+  overflow-x: auto;
 }
 
 .settings-filters button {
+  flex: 0 0 auto;
   height: 30px;
   padding: 0 12px;
   border-radius: 999px;
+  white-space: nowrap;
   border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--muted);
@@ -1178,6 +1183,19 @@ button {
 .model-tag[data-tag='Preview'] {
   border-color: #2b3f5c;
   color: #93b8f0;
+}
+
+.model-tag[data-tag='Not available'] {
+  border-color: #5a2c2c;
+  color: #f09a9a;
+}
+
+.model-row:disabled {
+  opacity: 0.55;
+}
+
+.model-row:disabled[aria-pressed='true'] {
+  border-color: var(--line);
 }
 
 .settings .sheet-actions {
