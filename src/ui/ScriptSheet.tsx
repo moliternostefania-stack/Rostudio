@@ -40,6 +40,8 @@ export function ScriptSheet({
       setError('Add your Gemini key in AI settings, or pick On this device.')
       return
     }
+    const askedModel = settings.model
+    let used = askedModel
     setAsking(true)
     setError('')
     setNote('')
@@ -52,13 +54,19 @@ export function ScriptSheet({
             model: settings.model,
             script,
             parts,
+            onSwitch: (model) => {
+              used = model
+              onModelSwitch(model)
+            },
           })
       setCode(next)
       onSave(script.id, next)
       setNote(
         onDevice
           ? 'Studio AI filled the script on this device. Undo puts the old code back.'
-          : 'Studio AI filled the script. Undo puts the old code back.',
+          : used === askedModel
+            ? 'Studio AI filled the script. Undo puts the old code back.'
+            : `Studio AI used ${used}, because the other model was busy. Undo puts the old code back.`,
       )
     } catch (failure) {
       if (failure instanceof ModelSwitchError) onModelSwitch(failure.model)

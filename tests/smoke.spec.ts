@@ -1118,6 +1118,176 @@ test('a 404 with a suggested model switches the saved choice, so the next ask wo
   ).toContain('gemini-flash-latest')
 })
 
+test('a busy or rate-limited model falls back to a free model that answers', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  const asked: string[] = []
+  let everyModelBusy = false
+  const busy = (status: number) => ({
+    status,
+    contentType: 'application/json',
+    headers: GEMINI_CORSHeaders,
+    body: JSON.stringify({
+      error: { code: status, message: 'This model is currently experiencing high demand.' },
+    }),
+  })
+  const code = (text: string) => ({
+    status: 200,
+    contentType: 'application/json',
+    headers: GEMINI_CORSHeaders,
+    body: JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }),
+  })
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    const request = route.request()
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: GEMINI_CORSHeaders })
+      return
+    }
+    if (request.method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: GEMINI_CORSHeaders,
+        body: JSON.stringify({
+          models: [
+            ['gemini-flash-latest', 'Gemini Flash Latest'],
+            ['gemini-flash-lite-latest', 'Gemini Flash-Lite Latest'],
+            ['gemini-3.8-flash', 'Gemini 3.8 Flash'],
+            ['gemini-3.5-pro', 'Gemini 3.5 Pro'],
+          ].map(([id, label]) => ({
+            name: `models/${id}`,
+            displayName: label,
+            supportedGenerationMethods: ['generateContent'],
+          })),
+        }),
+      })
+      return
+    }
+    asked.push(request.url())
+    const model = request.url().match(/models\/([^:]+):generateContent/)?.[1] ?? ''
+    if (everyModelBusy) {
+      await route.fulfill(busy(503))
+      return
+    }
+    if (model === 'gemini-3.8-flash') {
+      await route.fulfill(busy(503))
+      return
+    }
+    if (model === 'gemini-flash-latest') {
+      await route.fulfill(busy(429))
+      return
+    }
+    await route.fulfill(code('print("from lite")'))
+  })
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Gemini' }).click()
+  await settings.getByLabel('Gemini API key').fill('busy-key')
+  await settings.getByRole('button', { name: 'Save key' }).click()
+  await expect(settings.getByRole('status')).toContainText('models loaded')
+  await settings
+    .getByRole('list', { name: 'Models' })
+    .getByRole('button', { name: /Gemini 3.8 Flash/ })
+    .click()
+  await settings.getByRole('button', { name: 'Done', exact: true }).click()
+
+  // The chosen model is busy: another free model writes the code now.
+  const editor = await openScriptEditor(page)
+  await editor.getByLabel('Ask Studio AI').fill('print hello')
+  await editor.getByRole('button', { name: 'Do it' }).click()
+  await expect(editor.getByLabel('Script code')).toHaveValue('print("from lite")')
+  await expect(editor.getByRole('alert')).toHaveCount(0)
+  expect(asked[0]).toContain('models/gemini-3.8-flash:generateContent')
+  expect(asked[1]).toContain('models/gemini-flash-latest:generateContent')
+  expect(asked[2]).toContain('models/gemini-flash-lite-latest:generateContent')
+
+  // The sheet says which model answered, and the choice moved to it.
+  await expect(editor.getByRole('status')).toContainText('gemini-flash-lite-latest')
+  await expect(editor.getByRole('button', { name: 'AI settings' })).toContainText(
+    'gemini-flash-lite-latest',
+  )
+  expect(
+    await page.evaluate(
+      () => JSON.parse(localStorage.getItem('rostudio.aiSettings') ?? '{}') as { model?: string },
+    ),
+  ).toMatchObject({ model: 'gemini-flash-lite-latest' })
+
+  // The next ask goes straight to the model that answered.
+  await editor.getByRole('button', { name: 'Do it' }).click()
+  await expect(editor.getByLabel('Script code')).toHaveValue('print("from lite")')
+  expect(asked[3]).toContain('models/gemini-flash-lite-latest:generateContent')
+
+  // When every free model is busy, the sheet says so and asks for a short wait.
+  everyModelBusy = true
+  await editor.getByRole('button', { name: 'Do it' }).click()
+  await expect(editor.getByRole('alert')).toContainText('busy')
+  await expect(editor.getByRole('alert')).toContainText('Try again')
+})
+
+test('a model that refuses the thinking setting answers without it', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  const thinking: boolean[] = []
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    const request = route.request()
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: GEMINI_CORSHeaders })
+      return
+    }
+    if (request.method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: GEMINI_CORSHeaders,
+        body: JSON.stringify({
+          models: [
+            {
+              name: 'models/gemini-flash-lite-latest',
+              displayName: 'Gemini Flash-Lite Latest',
+              supportedGenerationMethods: ['generateContent'],
+            },
+          ],
+        }),
+      })
+      return
+    }
+    const body = (request.postDataJSON() ?? {}) as { generationConfig?: { thinkingConfig?: unknown } }
+    thinking.push(body.generationConfig?.thinkingConfig !== undefined)
+    if (thinking.length === 1) {
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        headers: GEMINI_CORSHeaders,
+        body: JSON.stringify({
+          error: { code: 400, message: 'Request contains an invalid argument.' },
+        }),
+      })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: GEMINI_CORSHeaders,
+      body: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'print("lite")' }] } }] }),
+    })
+  })
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Gemini' }).click()
+  await settings.getByLabel('Gemini API key').fill('lite-key')
+  await settings.getByRole('button', { name: 'Save key' }).click()
+  await expect(settings.getByRole('status')).toContainText('models loaded')
+  await settings.getByRole('button', { name: 'Done', exact: true }).click()
+
+  const editor = await openScriptEditor(page)
+  await editor.getByLabel('Ask Studio AI').fill('print hello')
+  await editor.getByRole('button', { name: 'Do it' }).click()
+
+  // The ask is sent again without the setting, and the code arrives.
+  await expect(editor.getByLabel('Script code')).toHaveValue('print("lite")')
+  expect(thinking).toEqual([true, false])
+})
+
 test('the Insert sheet builds a part from plain words', async ({ page }) => {
   await newPlaceWithBlock(page)
   await page.getByRole('button', { name: 'Insert part' }).click()

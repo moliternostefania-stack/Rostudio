@@ -434,7 +434,10 @@ async function generate(
   const first = await post(true)
   if (first.status !== 400) return first
   const said = (await first.clone().json().catch(() => null)) as GeminiError | null
-  if (!/thinking/i.test(said?.error?.message ?? '')) return first
+  // A bad key fails the same way twice. Anything else may be a model that
+  // does not take the thinking setting, so the same ask goes once more
+  // without it. Some models only say "invalid argument" for that.
+  if (/api[_ ]?key/i.test(said?.error?.message ?? '')) return first
   await first.body?.cancel()
   return post(false)
 }
@@ -533,35 +536,109 @@ type Ask = {
   model: string
   script: ScriptItem
   parts: Part[]
+  /** Called when a busy model made the app take another free model. */
+  onSwitch?: (model: string) => void
+}
+
+/** Busy (5xx) or over the limit (429): another model may answer right now. */
+function isBusy(status: number): boolean {
+  return status === 429 || status >= 500
+}
+
+/** Free models that exist under a stable name, used when the live list is down. */
+const FREE_FALLBACKS = ['gemini-flash-latest', 'gemini-flash-lite-latest']
+/** Three tries are quick; more would make the user wait too long. */
+const MAX_FALLBACKS = 3
+/** The live list is the same for one key, so it is read once a session. */
+let listed: { key: string; ids: string[] } | null = null
+
+/** The free models this key can still use, best first, without the busy one. */
+async function freeFallbacks(key: string, current: string): Promise<string[]> {
+  if (listed === null || listed.key !== key) {
+    try {
+      const found = await listModels(key)
+      listed = { key, ids: found.map((entry) => entry.id) }
+    } catch {
+      // The list can fail while Google is busy; the stable aliases still answer.
+      listed = { key, ids: [] }
+    }
+  }
+  const marked = loadUnavailableModels()
+  return [...new Set([...listed.ids, ...FREE_FALLBACKS])]
+    .filter((id) => id !== current && !marked.includes(id) && modelTags(id).includes('Free'))
+    .slice(0, MAX_FALLBACKS)
+}
+
+/** Reads the code from one good reply, and clears an old 404 mark. */
+async function readCode(response: Response, model: string): Promise<string> {
+  forgetUnavailableModel(model)
+  const code = stripCodeFences(replyText((await response.json()) as GeminiReply))
+  if (code.trim() === '') throw new Error('The AI sent no code. Try a simpler ask.')
+  return code
+}
+
+/** Every free model is busy: say so, and give the one next step. */
+function busyError(response: Response): Error {
+  if (response.status === 429) {
+    return new Error(
+      'Too many asks for this key, and the other free models are busy. Try again in a minute.',
+    )
+  }
+  if (response.status === 400) {
+    return new Error('No free model took this ask. Open Settings and pick another model.')
+  }
+  return new Error(`Gemini is busy (${response.status}) on every free model. Try again in a moment.`)
 }
 
 /** Asks Gemini for the script and returns plain Luau code. */
-export async function askStudioAi({ prompt, key, model, script, parts }: Ask): Promise<string> {
+export async function askStudioAi({
+  prompt,
+  key,
+  model,
+  script,
+  parts,
+  onSwitch,
+}: Ask): Promise<string> {
   const names = parts.map((part) => part.name).slice(0, 40)
   const context =
     `Script: ${script.name} (${script.kind}). ` +
     `Workspace parts: ${names.length > 0 ? names.join(', ') : 'none'}.`
-  const response = await generate(
-    key,
-    model,
-    (thinking) => ({
-      systemInstruction: { parts: [{ text: SYSTEM }] },
-      contents: [{ role: 'user', parts: [{ text: `${context}\nTask: ${prompt.trim()}` }] }],
-      generationConfig: {
-        temperature: 0.35,
-        maxOutputTokens: 8192,
-        ...(thinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-      },
-    }),
-    120_000,
-  )
+  const body = (thinking: boolean) => ({
+    systemInstruction: { parts: [{ text: SYSTEM }] },
+    contents: [{ role: 'user', parts: [{ text: `${context}\nTask: ${prompt.trim()}` }] }],
+    generationConfig: {
+      temperature: 0.35,
+      maxOutputTokens: 8192,
+      ...(thinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+    },
+  })
+  const ask = (target: string) => generate(key, target, body, 120_000)
 
-  if (!response.ok) throw await failModel(response, model)
-  forgetUnavailableModel(model)
+  const response = await ask(model)
+  if (response.ok) return readCode(response, model)
+  if (!isBusy(response.status)) throw await failModel(response, model)
 
-  const code = stripCodeFences(replyText((await response.json()) as GeminiReply))
-  if (code.trim() === '') throw new Error('The AI sent no code. Try a simpler ask.')
-  return code
+  // Busy or over the limit: another free model answers, so the ask still works.
+  let last = response
+  for (const target of await freeFallbacks(key, model)) {
+    const retried = await ask(target)
+    if (retried.ok) {
+      saveAiSettings({ ...loadAiSettings(), model: target })
+      onSwitch?.(target)
+      return readCode(retried, target)
+    }
+    // A model that is not there is marked, and the next one is tried.
+    if (retried.status === 404) {
+      rememberUnavailableModel(target)
+      await retried.body?.cancel().catch(() => {})
+      continue
+    }
+    await last.body?.cancel().catch(() => {})
+    last = retried
+    // Busy, or this model does not take the ask: the next free one may.
+    if (!isBusy(retried.status) && retried.status !== 400) throw await fail(retried)
+  }
+  throw busyError(last)
 }
 
 /** A reply can still arrive in a fence; show only the code inside it. */
