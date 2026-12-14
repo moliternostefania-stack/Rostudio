@@ -949,6 +949,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
           settings={aiSettings}
           onSave={saveScriptSource}
           onOpenSettings={() => setSettingsOpen(true)}
+          onModelSwitch={(model) => saveSettings({ mode: 'gemini', model })}
           onClose={() => setEditingScriptId(null)}
         />
       )}

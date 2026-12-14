@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { askStudioAi, loadAiKey, localScript, type AiSettings } from '../ai'
+import { askStudioAi, loadAiKey, localScript, ModelSwitchError, type AiSettings } from '../ai'
 import { SCRIPT_LABEL } from '../scripts'
 import type { Part, ScriptItem } from '../types'
 import { GearIcon, CloseIcon } from './icons'
@@ -11,11 +11,21 @@ type Props = {
   settings: AiSettings
   onSave: (id: string, source: string) => void
   onOpenSettings: () => void
+  /** Gemini named a working model after a 404; the app takes it as the choice. */
+  onModelSwitch: (model: string) => void
   onClose: () => void
 }
 
 /** Code editor for one script, with the small Studio AI helper right here. */
-export function ScriptSheet({ script, parts, settings, onSave, onOpenSettings, onClose }: Props) {
+export function ScriptSheet({
+  script,
+  parts,
+  settings,
+  onSave,
+  onOpenSettings,
+  onModelSwitch,
+  onClose,
+}: Props) {
   const [code, setCode] = useState(script.source ?? '')
   const [prompt, setPrompt] = useState('')
   const [asking, setAsking] = useState(false)
@@ -51,6 +61,7 @@ export function ScriptSheet({ script, parts, settings, onSave, onOpenSettings, o
           : 'Studio AI filled the script. Undo puts the old code back.',
       )
     } catch (failure) {
+      if (failure instanceof ModelSwitchError) onModelSwitch(failure.model)
       setError(failure instanceof Error ? failure.message : 'The AI call failed. Try again.')
     } finally {
       setAsking(false)

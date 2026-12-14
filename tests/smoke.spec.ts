@@ -1027,6 +1027,97 @@ test('a model that answers 404 is remembered and marked not available', async ({
   ).toHaveAttribute('aria-pressed', 'true')
 })
 
+test('a 404 with a suggested model switches the saved choice, so the next ask works', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  const asked: string[] = []
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    const request = route.request()
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: GEMINI_CORSHeaders })
+      return
+    }
+    if (request.method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: GEMINI_CORSHeaders,
+        body: JSON.stringify({
+          models: [
+            ['gemini-flash-latest', 'Gemini Flash Latest'],
+            ['gemini-3.8-flash', 'Gemini 3.8 Flash'],
+          ].map(([id, label]) => ({
+            name: `models/${id}`,
+            displayName: label,
+            supportedGenerationMethods: ['generateContent'],
+          })),
+        }),
+      })
+      return
+    }
+    asked.push(request.url())
+    if (asked.length === 1) {
+      await route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        headers: GEMINI_CORSHeaders,
+        body: JSON.stringify({
+          error: {
+            code: 404,
+            message:
+              'models/gemini-flash-latest is not found for API version v1beta. Please update your code to use models/gemini-3.8-flash.',
+          },
+        }),
+      })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: GEMINI_CORSHeaders,
+      body: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'print("hi")' }] } }] }),
+    })
+  })
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Gemini' }).click()
+  await settings.getByLabel('Gemini API key').fill('switch-key')
+  await settings.getByRole('button', { name: 'Save key' }).click()
+  await expect(settings.getByRole('status')).toContainText('models loaded')
+  await settings.getByRole('button', { name: 'Done', exact: true }).click()
+
+  const editor = await openScriptEditor(page)
+  await editor.getByLabel('Ask Studio AI').fill('print hello')
+  await editor.getByRole('button', { name: 'Do it' }).click()
+
+  // The alert says what happened, and the choice moved without opening Settings.
+  await expect(editor.getByRole('alert')).toContainText('Gemini suggests gemini-3.8-flash')
+  await expect(editor.getByRole('alert')).toContainText('The AI now uses it. Ask again.')
+  expect(asked[0]).toContain('models/gemini-flash-latest:generateContent')
+  await expect(editor.getByRole('button', { name: 'AI settings' })).toContainText(
+    'gemini-3.8-flash',
+  )
+  expect(
+    await page.evaluate(
+      () => JSON.parse(localStorage.getItem('rostudio.aiSettings') ?? '{}') as { model?: string },
+    ),
+  ).toMatchObject({ model: 'gemini-3.8-flash' })
+
+  // The very next ask uses the suggested model.
+  await editor.getByRole('button', { name: 'Do it' }).click()
+  await expect(editor.getByLabel('Script code')).toHaveValue('print("hi")')
+  expect(asked[1]).toContain('models/gemini-3.8-flash:generateContent')
+
+  // The dead model stays marked for this key.
+  expect(
+    await page.evaluate(
+      () => JSON.parse(localStorage.getItem('rostudio.aiUnavailable') ?? '[]') as string[],
+    ),
+  ).toContain('gemini-flash-latest')
+})
+
 test('the Insert sheet builds a part from plain words', async ({ page }) => {
   await newPlaceWithBlock(page)
   await page.getByRole('button', { name: 'Insert part' }).click()

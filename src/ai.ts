@@ -333,6 +333,11 @@ type GeminiReply = {
 
 type GeminiError = { error?: { code?: number; message?: string; status?: string } }
 
+/** The model a 404 names as the replacement, with any full stop left out. */
+function suggestion(body: GeminiError | null): string | undefined {
+  return body?.error?.message?.match(/use models\/([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)/)?.[1]
+}
+
 /** Adds the next step to the API's own words, for the errors people hit. */
 function errorMessage(status: number, body: GeminiError | null): string {
   const said = body?.error?.message?.trim()
@@ -345,7 +350,7 @@ function errorMessage(status: number, body: GeminiError | null): string {
   }
   if (status === 404) {
     // Gemini names the model it wants new keys to use instead.
-    const hint = said?.match(/use models\/([A-Za-z0-9._-]+)/)?.[1]
+    const hint = suggestion(body)
     if (hint) return `Gemini suggests ${hint} instead. Open Settings and pick it.`
     return `${said ?? 'That model is not available.'} Open Settings and pick another model.`
   }
@@ -368,10 +373,32 @@ async function fail(response: Response): Promise<Error> {
   return new Error(errorMessage(response.status, body))
 }
 
+/**
+ * A 404 that names another model. The choice moves at once, so the next ask
+ * works without a stop in Settings.
+ */
+export class ModelSwitchError extends Error {
+  readonly model: string
+
+  constructor(model: string) {
+    super(`Gemini suggests ${model} instead. The AI now uses it. Ask again.`)
+    this.name = 'ModelSwitchError'
+    this.model = model
+  }
+}
+
 /** A failed ask, with the model remembered when the API says it is not there. */
 async function failModel(response: Response, model: string): Promise<Error> {
-  if (response.status === 404) rememberUnavailableModel(model)
-  return fail(response)
+  if (response.status !== 404) return fail(response)
+  const body = (await response.json().catch(() => null)) as GeminiError | null
+  rememberUnavailableModel(model)
+  const hint = suggestion(body)
+  // A model that is not there names its replacement: take that one now.
+  if (hint && hint !== model) {
+    saveAiSettings({ ...loadAiSettings(), model: hint })
+    return new ModelSwitchError(hint)
+  }
+  return new Error(errorMessage(response.status, body))
 }
 
 /** The errors the browser throws when the request never reaches Google. */

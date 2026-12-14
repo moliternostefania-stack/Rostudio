@@ -4,6 +4,7 @@ import {
   listModels,
   loadAiKey,
   loadUnavailableModels,
+  ModelSwitchError,
   modelTags,
   saveAiKey,
   testAiKey,
@@ -135,6 +136,8 @@ export function SettingsSheet({ settings, onSave, onClose }: Props) {
       setNote('The key and model work.')
     } catch (failure) {
       setUnavailable(loadUnavailableModels())
+      // A 404 that names a working model moves the choice, so Done saves it.
+      if (failure instanceof ModelSwitchError) choose({ mode: 'gemini', model: failure.model })
       setError(failure instanceof Error ? failure.message : 'The key test failed.')
     } finally {
       setBusy('')
