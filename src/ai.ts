@@ -401,10 +401,19 @@ async function failModel(response: Response, model: string): Promise<Error> {
   return new Error(errorMessage(response.status, body))
 }
 
+/** The ask did not start in time. A busy model is the common cause. */
+class SlowAsk extends Error {
+  constructor() {
+    super('The AI call took too long. Try again.')
+    this.name = 'SlowAsk'
+  }
+}
+
 /** The errors the browser throws when the request never reaches Google. */
 function networkError(failure: unknown): Error {
-  if (failure instanceof Error && failure.name === 'AbortError') {
-    return new Error('The AI call took too long. Try again.')
+  // Stopping a slow ask raises TimeoutError; a cancelled one raises AbortError.
+  if (failure instanceof Error && (failure.name === 'TimeoutError' || failure.name === 'AbortError')) {
+    return new SlowAsk()
   }
   return new Error('Cannot reach Gemini from this device. Check the internet and try again.')
 }
@@ -545,28 +554,19 @@ function isBusy(status: number): boolean {
   return status === 429 || status >= 500
 }
 
-/** Free models that exist under a stable name, used when the live list is down. */
+/** Free models that exist under a stable name. They need no list call. */
 const FREE_FALLBACKS = ['gemini-flash-latest', 'gemini-flash-lite-latest']
-/** Three tries are quick; more would make the user wait too long. */
-const MAX_FALLBACKS = 3
-/** The live list is the same for one key, so it is read once a session. */
-let listed: { key: string; ids: string[] } | null = null
+/** One fallback model gets this long to start an answer. */
+const FALLBACK_TIMEOUT = 20_000
+/** The whole chain stops after this, so the sheet never works for minutes. */
+const FALLBACK_BUDGET = 45_000
+/** Less time than this is not worth one more try. */
+const MIN_FALLBACK_TIME = 5_000
 
 /** The free models this key can still use, best first, without the busy one. */
-async function freeFallbacks(key: string, current: string): Promise<string[]> {
-  if (listed === null || listed.key !== key) {
-    try {
-      const found = await listModels(key)
-      listed = { key, ids: found.map((entry) => entry.id) }
-    } catch {
-      // The list can fail while Google is busy; the stable aliases still answer.
-      listed = { key, ids: [] }
-    }
-  }
+function freeFallbacks(current: string): string[] {
   const marked = loadUnavailableModels()
-  return [...new Set([...listed.ids, ...FREE_FALLBACKS])]
-    .filter((id) => id !== current && !marked.includes(id) && modelTags(id).includes('Free'))
-    .slice(0, MAX_FALLBACKS)
+  return FREE_FALLBACKS.filter((id) => id !== current && !marked.includes(id))
 }
 
 /** Reads the code from one good reply, and clears an old 404 mark. */
@@ -577,17 +577,20 @@ async function readCode(response: Response, model: string): Promise<string> {
   return code
 }
 
-/** Every free model is busy: say so, and give the one next step. */
-function busyError(response: Response): Error {
-  if (response.status === 429) {
+/** No free model answered in time: say so, and give the one next step. */
+function busyError(status: number, tried: number): Error {
+  const named = `${tried} free ${tried === 1 ? 'model' : 'models'}`
+  if (status === 429) {
     return new Error(
-      'Too many asks for this key, and the other free models are busy. Try again in a minute.',
+      `Too many asks for this key${tried > 0 ? `, and ${named} did not answer` : ''}. Try again in a minute.`,
     )
   }
-  if (response.status === 400) {
+  if (status === 400) {
     return new Error('No free model took this ask. Open Settings and pick another model.')
   }
-  return new Error(`Gemini is busy (${response.status}) on every free model. Try again in a moment.`)
+  return new Error(
+    `The AI is busy${tried > 0 ? `: ${named} did not answer` : ''}. Try again in a minute.`,
+  )
 }
 
 /** Asks Gemini for the script and returns plain Luau code. */
@@ -612,16 +615,31 @@ export async function askStudioAi({
       ...(thinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     },
   })
-  const ask = (target: string) => generate(key, target, body, 120_000)
+  const ask = (target: string, timeoutMs: number) => generate(key, target, body, timeoutMs)
 
-  const response = await ask(model)
+  const response = await ask(model, 120_000)
   if (response.ok) return readCode(response, model)
   if (!isBusy(response.status)) throw await failModel(response, model)
+  await response.body?.cancel().catch(() => {})
 
   // Busy or over the limit: another free model answers, so the ask still works.
-  let last = response
-  for (const target of await freeFallbacks(key, model)) {
-    const retried = await ask(target)
+  // Each try is short and the whole chain has a deadline, so a busy day does
+  // not leave the sheet on "Working…" for minutes.
+  const deadline = Date.now() + FALLBACK_BUDGET
+  let status = response.status
+  let tried = 0
+  for (const target of freeFallbacks(model)) {
+    const left = deadline - Date.now()
+    if (left < MIN_FALLBACK_TIME) break
+    tried += 1
+    let retried: Response
+    try {
+      retried = await ask(target, Math.min(FALLBACK_TIMEOUT, left))
+    } catch (failure) {
+      // A model that does not start in time leaves the rest of the budget.
+      if (failure instanceof SlowAsk) continue
+      throw failure
+    }
     if (retried.ok) {
       saveAiSettings({ ...loadAiSettings(), model: target })
       onSwitch?.(target)
@@ -633,12 +651,12 @@ export async function askStudioAi({
       await retried.body?.cancel().catch(() => {})
       continue
     }
-    await last.body?.cancel().catch(() => {})
-    last = retried
     // Busy, or this model does not take the ask: the next free one may.
     if (!isBusy(retried.status) && retried.status !== 400) throw await fail(retried)
+    status = retried.status
+    await retried.body?.cancel().catch(() => {})
   }
-  throw busyError(last)
+  throw busyError(status, tried)
 }
 
 /** A reply can still arrive in a fence; show only the code inside it. */

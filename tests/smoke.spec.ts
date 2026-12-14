@@ -1288,6 +1288,70 @@ test('a model that refuses the thinking setting answers without it', async ({ pa
   expect(thinking).toEqual([true, false])
 })
 
+test('a busy chain gives up quickly with a clear message', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  let asked = 0
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    const request = route.request()
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: GEMINI_CORSHeaders })
+      return
+    }
+    if (request.method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: GEMINI_CORSHeaders,
+        body: JSON.stringify({
+          models: [
+            {
+              name: 'models/gemini-3.8-flash',
+              displayName: 'Gemini 3.8 Flash',
+              supportedGenerationMethods: ['generateContent'],
+            },
+          ],
+        }),
+      })
+      return
+    }
+    asked += 1
+    if (request.url().includes('gemini-3.8-flash')) {
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        headers: GEMINI_CORSHeaders,
+        body: JSON.stringify({
+          error: { code: 503, message: 'This model is currently experiencing high demand.' },
+        }),
+      })
+      return
+    }
+    // The other free models never start an answer.
+    await new Promise(() => {})
+  })
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Gemini' }).click()
+  await settings.getByLabel('Gemini API key').fill('slow-key')
+  await settings.getByRole('button', { name: 'Save key' }).click()
+  await expect(settings.getByRole('status')).toContainText('models loaded')
+  await settings.getByRole('button', { name: 'Done', exact: true }).click()
+
+  const editor = await openScriptEditor(page)
+  await editor.getByLabel('Ask Studio AI').fill('print hello')
+  const started = Date.now()
+  await editor.getByRole('button', { name: 'Do it' }).click()
+
+  // The answer is a short, plain message, and the sheet stops working.
+  await expect(editor.getByRole('alert')).toContainText('The AI is busy', { timeout: 90_000 })
+  await expect(editor.getByRole('alert')).toContainText('did not answer')
+  expect(Date.now() - started).toBeLessThan(90_000)
+  expect(asked).toBe(3)
+  await expect(editor.getByRole('button', { name: 'Do it' })).toBeEnabled()
+  await expect(editor.getByLabel('Script code')).toHaveValue('')
+})
+
 test('the Insert sheet builds a part from plain words', async ({ page }) => {
   await newPlaceWithBlock(page)
   await page.getByRole('button', { name: 'Insert part' }).click()
