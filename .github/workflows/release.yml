@@ -16,11 +16,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,16 +27,8 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0" > /dev/null || true
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build web bundle
-        run: npm run build
-
-      - name: Sync into the Android project
-        run: npx cap sync android
-
-      - name: Restore the signing key
+      - name: Check the signing secrets
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -58,23 +45,38 @@ jobs:
           if [ -z "$KEYSTORE_PASSWORD" ]; then MISSING+=("ANDROID_KEYSTORE_PASSWORD"); fi
           if [ -z "$KEY_ALIAS" ]; then MISSING+=("ANDROID_KEY_ALIAS"); fi
           if [ -z "$KEY_PASSWORD" ]; then MISSING+=("ANDROID_KEY_PASSWORD"); fi
-          if [ -n "$KEYSTORE_BASE64" ]; then
+          if [ "${#MISSING[@]}" -eq 0 ]; then
             printf '%s' "$KEYSTORE_BASE64" | base64 -d > android/rostudio-release.jks
             echo "Signing key restored from repository secrets."
-          fi
-          if [ "${#MISSING[@]}" -gt 0 ]; then
-            if [ "$RELEASE_RUN" = yes ]; then
-              echo "::error::Missing release signing secrets: ${MISSING[*]}. Add all of them under Settings → Secrets and variables → Actions."
-              exit 1
-            elif [ -n "$KEYSTORE_BASE64" ]; then
-              echo "::error::The keystore is set, but these secrets are missing: ${MISSING[*]}."
-              exit 1
-            else
-              echo "::warning::ANDROID_KEYSTORE_BASE64 is not set, so this APK is signed with a throwaway debug key and will NOT install as an update over a previous build."
-            fi
+            echo "use_repo_apk=no" >> "$GITHUB_OUTPUT"
+          elif [ "$RELEASE_RUN" = yes ]; then
+            echo "::warning::Release signing secrets are missing (${MISSING[*]}). The release attaches the release-signed rostudio.apk already in the repository instead of building a new APK."
+            echo "use_repo_apk=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set, so this APK is signed with a throwaway debug key and will NOT install as an update over a previous build."
+            echo "use_repo_apk=no" >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: actions/setup-node@v4
+        if: steps.signing.outputs.use_repo_apk != 'yes'
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.signing.outputs.use_repo_apk != 'yes'
+        run: npm ci
+
+      - name: Build web bundle
+        if: steps.signing.outputs.use_repo_apk != 'yes'
+        run: npm run build
+
+      - name: Sync into the Android project
+        if: steps.signing.outputs.use_repo_apk != 'yes'
+        run: npx cap sync android
+
       - name: Build release APK
+        if: steps.signing.outputs.use_repo_apk != 'yes'
         working-directory: android
         env:
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/rostudio-release.jks
@@ -88,7 +90,14 @@ jobs:
           ./gradlew assembleRelease --no-daemon
 
       - name: Name the APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk rostudio-release.apk
+        env:
+          USE_REPO_APK: ${{ steps.signing.outputs.use_repo_apk }}
+        run: |
+          if [ "$USE_REPO_APK" = "yes" ]; then
+            cp rostudio.apk rostudio-release.apk
+          else
+            cp android/app/build/outputs/apk/release/app-release.apk rostudio-release.apk
+          fi
 
       - name: Check the APK is correctly signed
         run: |

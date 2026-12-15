@@ -89,10 +89,12 @@ repository secrets — add them under *Settings → Secrets and variables → Ac
 | `ANDROID_KEY_ALIAS` | `rostudio` |
 | `ANDROID_KEY_PASSWORD` | the key password |
 
-Without `ANDROID_KEYSTORE_BASE64` a manual run still builds an APK, but it is
-signed with a throwaway debug key, so it will not install as an update. A
-release run (a `v*` tag or branch) stops with an error instead of publishing an
-APK that cannot update an installed copy.
+With no signing secrets a manual run still builds an APK, but it is signed with
+a throwaway debug key, so it will not install as an update. A release run (a
+`v*` tag or branch) instead attaches the release-signed `rostudio.apk` that is
+already in the repository, so no unsigned APK is published. When you ship a new
+build, commit its `rostudio.apk` to the repository so the fallback uses the
+latest one.
 
 To cut a release: `git tag v1.0 && git push origin v1.0`. Pushing a branch whose
 name starts with `v` (for example `v1.0`) cuts the same release and creates the
