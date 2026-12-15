@@ -2900,6 +2900,50 @@ test('the camera joystick orbits the view and springs back on release', async ({
   expect(await knob.evaluate((element) => (element as HTMLElement).style.transform)).toBe('')
 })
 
+test('the studio offers Front view and Reset camera, and shows the camera angle while the joystick moves', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  const box = await canvasBox(page)
+  const joystick = page.getByRole('group', { name: 'Camera joystick' })
+  const angle = page.getByRole('status', { name: 'Camera angle' })
+  await expect(page.getByRole('button', { name: 'Front view' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Reset camera' })).toBeVisible()
+  await expect(angle).toBeHidden()
+
+  // Front view turns the camera square to the front; Reset camera returns to the opening view.
+  await captureFrame(page, 'camera-start')
+  await page.getByRole('button', { name: 'Front view' }).click()
+  await expect
+    .poll(async () => {
+      await captureFrame(page, 'camera-front')
+      return frameDiff(page, 'camera-start', 'camera-front', box)
+    })
+    .toBeGreaterThan(2000)
+  await page.getByRole('button', { name: 'Reset camera' }).click()
+  await expect
+    .poll(async () => {
+      await captureFrame(page, 'camera-reset')
+      return frameDiff(page, 'camera-start', 'camera-reset', box)
+    })
+    .toBeLessThan(400)
+
+  // The angle shows while the joystick is held and changes as it steers.
+  const pad = await joystick.boundingBox()
+  if (!pad) throw new Error('the camera joystick has no box')
+  const cx = pad.x + pad.width / 2
+  const cy = pad.y + pad.height / 2
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await expect(angle).toBeVisible()
+  await expect(angle).toHaveText('Yaw 45° · Tilt 19°')
+  await page.mouse.move(cx + 28, cy - 18, { steps: 4 })
+  await expect(angle).not.toHaveText('Yaw 45° · Tilt 19°')
+  await expect(angle).toHaveText(/^Yaw -?\d+° · Tilt \d+°$/)
+  await page.mouse.up()
+  await expect(angle).toBeHidden()
+})
+
 test('Play test walks and jumps a character, then returns to editing unchanged', async ({
   page,
 }) => {

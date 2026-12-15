@@ -71,8 +71,10 @@ import {
   CloseIcon,
   CubeIcon,
   FocusIcon,
+  FrontViewIcon,
   GridIcon,
   LayersIcon,
+  ResetCameraIcon,
   SlidersIcon,
 } from './icons'
 
@@ -116,6 +118,9 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const [multi, setMulti] = useState(false)
   /** A play test walks a character through the place instead of editing it. */
   const [playing, setPlaying] = useState(false)
+  /** The camera joystick is held, so its angle readout is on screen. */
+  const [cameraJoystickActive, setCameraJoystickActive] = useState(false)
+  const [cameraAngle, setCameraAngle] = useState<{ yaw: number; pitch: number } | null>(null)
   const [clipboardCount, setClipboardCount] = useState(0)
   /** How many parts a live drag would lay; null while no drag is running. */
   const [previewCount, setPreviewCount] = useState<number | null>(null)
@@ -700,6 +705,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
 
   /** Starts or stops a play test. The place and its history stay untouched. */
   const togglePlay = () => {
+    setCameraJoystickActive(false)
     if (playing) {
       setPlaying(false)
       return
@@ -766,6 +772,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
           onGizmoStart={beginGizmo}
           onGizmoDrag={dragGizmo}
           onGizmoEnd={endGizmo}
+          onCameraAngle={(yaw, pitch) => setCameraAngle({ yaw, pitch })}
         />
         <button
           className="playbtn"
@@ -778,6 +785,11 @@ export function AppShell({ project, onBack, onChange }: Props) {
         {playing && (
           <p className="playnote" role="status">
             Play test · scripts do not run here
+          </p>
+        )}
+        {!playing && cameraJoystickActive && cameraAngle && (
+          <p className="camangle" role="status" aria-label="Camera angle">
+            Yaw {cameraAngle.yaw}° · Tilt {cameraAngle.pitch}°
           </p>
         )}
         {!playing && (insertShape !== null || tool === 'delete') && previewCount !== null ? (
@@ -809,8 +821,14 @@ export function AppShell({ project, onBack, onChange }: Props) {
             <button aria-label="Top view" onClick={() => viewportRef.current?.setView('top')}>
               <GridIcon size={19} />
             </button>
+            <button aria-label="Front view" onClick={() => viewportRef.current?.setView('front')}>
+              <FrontViewIcon size={19} />
+            </button>
             <button aria-label="Isometric view" onClick={() => viewportRef.current?.setView('iso')}>
               <CubeIcon size={19} />
+            </button>
+            <button aria-label="Reset camera" onClick={() => viewportRef.current?.resetCamera()}>
+              <ResetCameraIcon size={19} />
             </button>
           </div>
         )}
@@ -837,6 +855,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
         <Joystick
           key={playing ? 'move' : 'camera'}
           label={playing ? 'Move joystick' : 'Camera joystick'}
+          onActive={setCameraJoystickActive}
           onChange={(x, y) => {
             if (playing) viewportRef.current?.setPlayStick(x, y)
             else viewportRef.current?.setCameraStick(x, y)

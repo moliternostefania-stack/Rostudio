@@ -1960,6 +1960,24 @@ button {
   background: var(--accent);
 }
 
+
+.camangle {
+  position: absolute;
+  left: 116px;
+  bottom: calc(74px + env(safe-area-inset-bottom));
+  z-index: 4;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(20, 22, 26, 0.82);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .jumpbtn {
   position: absolute;
   right: 14px;
@@ -2002,5 +2020,10 @@ button {
   .jumpbtn {
     width: 54px;
     height: 54px;
+  }
+
+  .camangle {
+    left: 92px;
+    bottom: calc(58px + env(safe-area-inset-bottom));
   }
 }

@@ -5,6 +5,8 @@ type Props = {
   label: string
   /** x is right, y is up, both from -1 to 1. Called with 0, 0 on release. */
   onChange: (x: number, y: number) => void
+  /** Called when the thumb is held and again when it is let go. */
+  onActive?: (active: boolean) => void
 }
 
 /**
@@ -12,7 +14,7 @@ type Props = {
  * character in a play test. The knob springs back to the middle when it is
  * released, so nothing keeps moving on its own.
  */
-export function Joystick({ label, onChange }: Props) {
+export function Joystick({ label, onChange, onActive }: Props) {
   const [active, setActive] = useState(false)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const pointer = useRef<number | null>(null)
@@ -40,6 +42,7 @@ export function Joystick({ label, onChange }: Props) {
     pointer.current = event.pointerId
     event.currentTarget.setPointerCapture(event.pointerId)
     setActive(true)
+    onActive?.(true)
     steer(event.currentTarget, event.clientX, event.clientY)
   }
 
@@ -58,6 +61,7 @@ export function Joystick({ label, onChange }: Props) {
     setActive(false)
     setOffset({ x: 0, y: 0 })
     onChange(0, 0)
+    onActive?.(false)
   }
 
   return (

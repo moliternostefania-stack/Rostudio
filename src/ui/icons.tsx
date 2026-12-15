@@ -310,6 +310,21 @@ export const GearIcon = (props: IconProps) => (
   </Svg>
 )
 
+
+export const FrontViewIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="6" y="4.5" width="12" height="15" rx="1.5" />
+    <path d="M9 8.5h6M9 12h6M9 15.5h4" />
+  </Svg>
+)
+
+export const ResetCameraIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5" />
+    <path d="M4 4.5v4h4" />
+  </Svg>
+)
+
 export const PART_ICONS: Record<PartShape, ComponentType<IconProps>> = {
   block: CubeIcon,
   sphere: SphereIcon,

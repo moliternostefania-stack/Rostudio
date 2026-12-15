@@ -23,6 +23,7 @@ type Props = {
   onGizmoStart: () => void
   onGizmoDrag: (change: GizmoChange) => void
   onGizmoEnd: () => void
+  onCameraAngle: (yaw: number, pitch: number) => void
 }
 
 export function Viewport({
@@ -43,6 +44,7 @@ export function Viewport({
   onGizmoStart,
   onGizmoDrag,
   onGizmoEnd,
+  onCameraAngle,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const callbacksRef = useRef({
@@ -54,6 +56,7 @@ export function Viewport({
     onGizmoStart,
     onGizmoDrag,
     onGizmoEnd,
+    onCameraAngle,
   })
   const latestRef = useRef({ parts, selectedIds, placing, moving, tool, multi, playing })
 
@@ -66,6 +69,7 @@ export function Viewport({
     onGizmoStart,
     onGizmoDrag,
     onGizmoEnd,
+    onCameraAngle,
   }
   latestRef.current = { parts, selectedIds, placing, moving, tool, multi, playing }
 
@@ -89,6 +93,7 @@ export function Viewport({
         onGizmoStart: () => callbacksRef.current.onGizmoStart(),
         onGizmoDrag: (change) => callbacksRef.current.onGizmoDrag(change),
         onGizmoEnd: () => callbacksRef.current.onGizmoEnd(),
+        onCameraAngle: (yaw, pitch) => callbacksRef.current.onCameraAngle(yaw, pitch),
       },
     })
     apiRef.current = handle

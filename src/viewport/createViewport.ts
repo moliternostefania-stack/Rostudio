@@ -63,6 +63,8 @@ export type ViewportCallbacks = {
   onGizmoStart: () => void
   onGizmoDrag: (change: GizmoChange) => void
   onGizmoEnd: () => void
+  /** The camera moved: its heading and tilt in whole degrees. */
+  onCameraAngle: (yaw: number, pitch: number) => void
 }
 
 export type ViewportOptions = {
@@ -102,6 +104,8 @@ export type ViewportHandle = {
   /** Points the camera at these parts and backs off until they fit. */
   focus: (ids: string[]) => void
   setView: (view: CameraView) => void
+  /** Returns the camera to the view the place opened with. */
+  resetCamera: () => void
   /** A small JPEG of what is on screen, for the places list. */
   captureThumbnail: () => string | null
   dispose: () => void
@@ -998,6 +1002,19 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   observer.observe(container)
   resize()
 
+  let lastYaw = Number.NaN
+  let lastPitch = Number.NaN
+  const reportCameraAngle = () => {
+    const offset = camera.position.clone().sub(controls.target)
+    const horizontal = Math.hypot(offset.x, offset.z)
+    let yaw = Math.round((Math.atan2(offset.x, offset.z) * 180) / Math.PI)
+    if (yaw === -180) yaw = 180
+    const pitch = Math.round((Math.atan2(offset.y, Math.max(horizontal, 1e-6)) * 180) / Math.PI)
+    if (yaw === lastYaw && pitch === lastPitch) return
+    lastYaw = yaw
+    lastPitch = pitch
+    callbacks.onCameraAngle(yaw, pitch)
+  }
   let lastFrame = performance.now()
   renderer.setAnimationLoop(() => {
     const now = performance.now()
@@ -1006,6 +1023,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     if (playing) stepPlay(dt)
     else applyCameraStick(dt)
     controls.update()
+    reportCameraAngle()
     gizmo.setCamera(camera, container.clientHeight || 1)
     // Keep the shadow box centred on what the camera is looking at, so parts
     // near the user get crisp shadows instead of a blur across the whole plate.
@@ -1127,6 +1145,13 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       else if (view === 'front') camera.position.set(centre.x, centre.y + radius * 0.12, centre.z + radius)
       else camera.position.set(centre.x + radius * 0.62, centre.y + radius * 0.33, centre.z + radius * 0.62)
       controls.update()
+      reportCameraAngle()
+    },
+    resetCamera() {
+      controls.target.set(0, 0, 0)
+      camera.position.set(START_CAMERA[0], START_CAMERA[1], START_CAMERA[2])
+      controls.update()
+      reportCameraAngle()
     },
     captureThumbnail() {
       try {
