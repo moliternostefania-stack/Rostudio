@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   smoke:
-    name: Playwright smoke test (${{ matrix.shard }}/6)
+    name: Playwright smoke test (${{ matrix.shard }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -34,12 +34,24 @@ jobs:
       - name: Pick this shard's tests
         env:
           SHARD: ${{ matrix.shard }}
-          SHARDS: 6
+          SHARDS: ${{ strategy.job-total }}
         run: |
-          npx playwright test --list |
-            awk '/^  .* › / { sub(/^  /, ""); print }' |
-            awk -v shard="$SHARD" -v shards="$SHARDS" 'NR % shards == shard % shards { print }' \
-            > test-list.txt
+          set -euo pipefail
+          npx playwright test --list > all-tests-list.txt
+          EXPECTED=$(awk '/^Total: [0-9]+ tests? in [0-9]+ files?$/ { print $2 }' all-tests-list.txt)
+          if [ -z "$EXPECTED" ]; then
+            echo "::error::Cannot read the test total from Playwright's list output."
+            cat all-tests-list.txt
+            exit 1
+          fi
+          awk '/^  .* › / { sub(/^  /, ""); print }' all-tests-list.txt > all-tests.txt
+          FOUND=$(wc -l < all-tests.txt | tr -d ' ')
+          if [ "$FOUND" -ne "$EXPECTED" ]; then
+            echo "::error::Parsed $FOUND test lines but Playwright listed $EXPECTED tests. Check the list output format."
+            cat all-tests-list.txt
+            exit 1
+          fi
+          awk -v shard="$SHARD" -v shards="$SHARDS" 'NR % shards == shard % shards { print }' all-tests.txt > test-list.txt
           test -s test-list.txt
           echo "Shard $SHARD of $SHARDS:"
           cat test-list.txt
