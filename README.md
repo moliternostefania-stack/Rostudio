@@ -110,8 +110,9 @@ npm run test           # Playwright smoke test: insert, select, nudge, typed siz
 The smoke test drives a real browser, so install it once with
 `npx playwright install --with-deps chromium` (the `--with-deps` part needs
 root). The same suite runs in GitHub Actions on every push to `main` and on
-pull requests, in `.github/workflows/smoke.yml`, which installs the browser
-with its system dependencies itself.
+pull requests, in `.github/workflows/smoke.yml`, split across six parallel
+jobs that run every test exactly once. Each job installs the browser with its
+system dependencies itself.
 
 ## MCP settings
 
