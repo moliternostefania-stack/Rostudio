@@ -1874,6 +1874,132 @@ button {
   border: 1px solid var(--line);
 }
 
+/* ---------- Studio view cube ---------- */
+
+.viewcube {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+  width: 86px;
+  height: 86px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: rgba(29, 32, 37, 0.72);
+  backdrop-filter: blur(10px);
+}
+
+.viewcube-trigger {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  perspective: 300px;
+}
+
+.viewcube-trigger[aria-expanded='true'] {
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.viewcube-stage {
+  display: block;
+  width: 42px;
+  height: 42px;
+  transform-style: preserve-3d;
+}
+
+.viewcube-cube {
+  position: relative;
+  display: block;
+  width: 42px;
+  height: 42px;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.viewcube-face {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(64, 71, 82, 0.94);
+  color: #e8eaed;
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1;
+  backface-visibility: hidden;
+  pointer-events: none;
+}
+
+.viewcube-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 158px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(29, 32, 37, 0.96);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.32);
+  z-index: 5;
+}
+
+.viewcube-option {
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.viewcube-option:active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.viewcube-face.top {
+  background: rgba(150, 164, 181, 0.96);
+  color: #10161d;
+  transform: rotateX(-90deg) translateZ(21px);
+}
+
+.viewcube-face.bottom {
+  background: rgba(30, 34, 40, 0.94);
+  pointer-events: none;
+  transform: rotateX(90deg) translateZ(21px);
+}
+
+.viewcube-face.front {
+  transform: translateZ(21px);
+}
+
+.viewcube-face.back {
+  background: rgba(46, 52, 61, 0.94);
+  transform: rotateY(180deg) translateZ(21px);
+}
+
+.viewcube-face.right {
+  background: rgba(77, 87, 102, 0.94);
+  transform: rotateY(90deg) translateZ(21px);
+}
+
+.viewcube-face.left {
+  background: rgba(54, 61, 71, 0.94);
+  transform: rotateY(-90deg) translateZ(21px);
+}
+
 /* ---------- camera joystick, play test ---------- */
 
 .playbtn {
@@ -2001,6 +2127,49 @@ button {
 }
 
 @media (max-height: 480px) {
+  .viewcube {
+    width: 70px;
+    height: 70px;
+  }
+
+  .viewcube-trigger {
+    perspective: 230px;
+  }
+
+  .viewcube-stage,
+  .viewcube-cube {
+    width: 34px;
+    height: 34px;
+  }
+
+  .viewcube-face {
+    font-size: 6px;
+  }
+
+  .viewcube-face.top {
+    transform: rotateX(-90deg) translateZ(17px);
+  }
+
+  .viewcube-face.bottom {
+    transform: rotateX(90deg) translateZ(17px);
+  }
+
+  .viewcube-face.front {
+    transform: translateZ(17px);
+  }
+
+  .viewcube-face.back {
+    transform: rotateY(180deg) translateZ(17px);
+  }
+
+  .viewcube-face.right {
+    transform: rotateY(90deg) translateZ(17px);
+  }
+
+  .viewcube-face.left {
+    transform: rotateY(-90deg) translateZ(17px);
+  }
+
   .camerarail button {
     width: 34px;
     height: 34px;

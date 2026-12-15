@@ -2944,6 +2944,134 @@ test('the studio offers Front view and Reset camera, and shows the camera angle 
   await expect(angle).toBeHidden()
 })
 
+test('the view cube turns the camera and Properties sets a part orientation in three axes', async ({
+  page,
+}) => {
+  // X and Z turns reach the .rbxlx CFrame, not only the yaw.
+  const turned: Project = {
+    id: 'turned-export',
+    name: 'Turned export',
+    template: 'empty',
+    updatedAt: 0,
+    parts: [
+      {
+        id: 'tilted',
+        name: 'Tilted',
+        shape: 'block',
+        position: [0, 2, 4],
+        size: [4, 4, 4],
+        rotation: [90, 0, 0],
+        color: '#a3a2a5',
+        material: 'SmoothPlastic',
+      },
+    ],
+  }
+  const xml = placeToRbxlx(turned)
+  expect(xml).toContain('<R12>-1</R12>')
+  expect(xml).toContain('<R21>1</R21>')
+
+  await newPlaceWithBlock(page)
+  const box = await canvasBox(page)
+  const cube = page.getByRole('group', { name: 'View selector' })
+  const body = cube.locator('.viewcube-cube')
+  await expect(cube).toBeVisible()
+  await expect(body).toHaveAttribute('data-yaw', '45')
+  await expect(body).toHaveAttribute('data-pitch', '19')
+
+  // The cube picks Top view from its menu, and the view turns while its face reads 0 and 90.
+  await captureFrame(page, 'viewcube-start')
+  await cube.getByRole('button', { name: 'View cube' }).click()
+  await cube.getByRole('button', { name: 'View top' }).click()
+  await expect(body).toHaveAttribute('data-yaw', '0')
+  await expect(body).toHaveAttribute('data-pitch', '90')
+  await expect
+    .poll(async () => {
+      await captureFrame(page, 'viewcube-top')
+      return frameDiff(page, 'viewcube-start', 'viewcube-top', box)
+    })
+    .toBeGreaterThan(2000)
+
+  // Reset brings the cube back; Right view turns it to face +X.
+  await page.getByRole('button', { name: 'Reset camera' }).click()
+  await expect(body).toHaveAttribute('data-yaw', '45')
+  await cube.getByRole('button', { name: 'View cube' }).click()
+  await cube.getByRole('button', { name: 'View right' }).click()
+  await expect(body).toHaveAttribute('data-yaw', '90')
+
+  // Orientation edits X, Y and Z in degrees, one undo step each.
+  await openPanel(page, 'Properties')
+  const inputs = page.locator('.prop-input')
+  await inputs.nth(8).fill('90')
+  await expect.poll(async () => (await savedParts(page))[0].rotation[2]).toBe(90)
+  await inputs.nth(7).fill('45')
+  await expect.poll(async () => (await savedParts(page))[0].rotation[1]).toBe(45)
+  await closePanel(page)
+  expect((await savedParts(page))[0].rotation).toEqual([0, 45, 90])
+  await undo(page).click()
+  expect((await savedParts(page))[0].rotation).toEqual([0, 0, 90])
+  await redo(page).click()
+  expect((await savedParts(page))[0].rotation).toEqual([0, 45, 90])
+})
+
+test('a SpawnLocation pad spawns the play-test character and exports as SpawnLocation', async ({
+  page,
+}) => {
+  const project: Project = {
+    id: 'spawn-export',
+    name: 'Spawn export',
+    template: 'baseplate',
+    updatedAt: 0,
+    parts: [
+      {
+        id: 'spawn',
+        name: 'SpawnLocation',
+        shape: 'spawnLocation',
+        position: [12, 0.5, -8],
+        size: [12, 1, 12],
+        rotation: [0, 0, 0],
+        color: '#a3a2a5',
+        material: 'SmoothPlastic',
+      },
+    ],
+  }
+  const xml = placeToRbxlx(project)
+  expect(xml).toContain('<Item class="SpawnLocation" referent="RBX2">')
+  expect(xml).toContain('<string name="Name">SpawnLocation</string>')
+  expect(xml).toContain('<bool name="Neutral">true</bool>')
+  expect(xml).not.toContain('<Item class="Part" referent="RBX2">')
+
+  await newPlaceWithBlock(page)
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Insert part' })
+  const tile = sheet.getByRole('button', { name: /^SpawnLocation/ })
+  await expect(tile).toBeVisible()
+  await tile.click()
+  await page.mouse.click(310, 460)
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+  const spawn = (await savedParts(page)).find((part) => part.shape === 'spawnLocation')
+  if (!spawn) throw new Error('SpawnLocation was not saved')
+  expect(spawn.name).toBe('SpawnLocation')
+  expect(spawn.size).toEqual([12, 1, 12])
+
+  // Play test starts the character on the pad, not at the centre of the plate.
+  const viewport = page.locator('.viewport')
+  await page.getByRole('button', { name: 'Play test' }).click()
+  const playerPos = async () =>
+    ((await viewport.getAttribute('data-player')) ?? '').split(',').map(Number)
+  await expect
+    .poll(async () => {
+      const pos = await playerPos()
+      if (pos.length !== 3) return false
+      return (
+        Math.abs(pos[0] - spawn.position[0]) < 0.05 &&
+        Math.abs(pos[1] - (spawn.position[1] + spawn.size[1] / 2)) < 0.2 &&
+        Math.abs(pos[2] - spawn.position[2]) < 0.05
+      )
+    })
+    .toBe(true)
+  await page.getByRole('button', { name: 'Stop play test' }).click()
+})
+
 test('Play test walks and jumps a character, then returns to editing unchanged', async ({
   page,
 }) => {

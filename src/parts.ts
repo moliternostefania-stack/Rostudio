@@ -79,6 +79,7 @@ export const PART_SPECS: PartSpec[] = [
   { shape: 'cylinder', label: 'Cylinder', size: [4, 4, 4], color: '#0d69ac' },
   { shape: 'wedge', label: 'Wedge', size: [4, 4, 4], color: '#f5cd30' },
   { shape: 'cornerWedge', label: 'Corner wedge', size: [4, 4, 4], color: '#4b974b' },
+  { shape: 'spawnLocation', label: 'SpawnLocation', size: [12, 1, 12], color: '#a3a2a5' },
 ]
 
 export function getSpec(shape: PartShape): PartSpec {
@@ -312,9 +313,18 @@ export function setMaterial(part: Part, material: PartMaterial): Part {
   return { ...part, material }
 }
 
+/** Sets a free turn around one axis in degrees, the way Orientation does in Studio. */
+export function setRotation(part: Part, axis: 0 | 1 | 2, value: number): Part {
+  const rotation: Vec3 = [part.rotation[0], part.rotation[1], part.rotation[2]]
+  rotation[axis] = clamp(Math.round(value * 100) / 100, -360, 360)
+  return { ...part, rotation }
+}
+
 function nextName(shape: PartShape, existing: Part[]): string {
   const label = getSpec(shape).label
   const count = existing.filter((part) => part.shape === shape).length + 1
+  // Studio names the first pad SpawnLocation, then numbers the next ones.
+  if (shape === 'spawnLocation') return count === 1 ? label : `${label} ${count}`
   return `${label} ${count}`
 }
 

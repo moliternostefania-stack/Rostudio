@@ -183,14 +183,15 @@ const MATERIAL_WORDS: { words: RegExp; material: PartMaterial }[] = [
 ]
 
 const SHAPE_WORDS: { words: RegExp; shape: PartShape }[] = [
+  { words: /\b(spawn ?location|spawn ?pad|spawn ?point|spawn)\b/, shape: 'spawnLocation' },
   { words: /\bcorner ?wedge\b/, shape: 'cornerWedge' },
   { words: /\b(wedge|ramp|slope)\b/, shape: 'wedge' },
   { words: /\b(sphere|ball|orb)\b/, shape: 'sphere' },
   { words: /\b(cylinder|pipe|column|tube|barrel)\b/, shape: 'cylinder' },
 ]
 
-/** Reads a size like `8x1x8`, `8 by 1 by 8` or `flat`; 4×4×4 when nothing is said. */
-function readSize(task: string): Vec3 {
+/** Reads a size like `8x1x8`, `8 by 1 by 8` or `flat`; the shape's own size when nothing is said. */
+function readSize(task: string, fallback: Vec3): Vec3 {
   const triple = task.match(
     /(\d+(?:\.\d+)?)\s*(?:x|×|by)\s*(\d+(?:\.\d+)?)\s*(?:x|×|by)\s*(\d+(?:\.\d+)?)/,
   )
@@ -205,7 +206,7 @@ function readSize(task: string): Vec3 {
     const value = Math.min(512, Math.max(1, Math.round(Number(single[1]) * 100) / 100))
     return [value, value, value]
   }
-  return [4, 4, 4]
+  return fallback
 }
 
 /** Reads `3 parts`, `a row of 5` or nothing as a count of 1 to 24. */
@@ -226,11 +227,11 @@ function readCount(task: string): number {
 export function describeParts(task: string): PartRequest {
   const words = ` ${task.toLowerCase()} `
   const shape = SHAPE_WORDS.find((entry) => entry.words.test(words))?.shape ?? 'block'
+  const spec = getSpec(shape)
   const color = COLOR_WORDS.find((entry) => entry.words.test(words))
   const material = MATERIAL_WORDS.find((entry) => entry.words.test(words))?.material
-  const size = readSize(words)
+  const size = readSize(words, spec.size)
   const count = readCount(words)
-  const spec = getSpec(shape)
   const hex = color?.hex ?? spec.color
   const materialId = material ?? 'SmoothPlastic'
   const colorName = color?.name ?? 'Stone grey'

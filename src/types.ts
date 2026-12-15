@@ -1,6 +1,6 @@
 export type TemplateId = 'baseplate' | 'flat' | 'empty'
 
-export type PartShape = 'block' | 'sphere' | 'cylinder' | 'wedge' | 'cornerWedge'
+export type PartShape = 'block' | 'sphere' | 'cylinder' | 'wedge' | 'cornerWedge' | 'spawnLocation'
 
 /** The Roblox materials a part can be made of. */
 export type PartMaterial =

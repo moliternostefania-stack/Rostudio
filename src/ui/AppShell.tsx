@@ -15,6 +15,7 @@ import {
   sameParts,
   setMaterial,
   setPosition,
+  setRotation,
   setSize,
   STUD_GRID,
 } from '../parts'
@@ -67,6 +68,7 @@ import { ScriptSheet } from './ScriptSheet'
 import { SettingsSheet } from './SettingsSheet'
 import { TopBar } from './TopBar'
 import { ToolRail } from './ToolRail'
+import { ViewCube } from './ViewCube'
 import {
   CloseIcon,
   CubeIcon,
@@ -725,7 +727,11 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const hint = tool === 'delete'
     ? 'Swipe across parts to erase them · Undo puts them back'
     : insertShape
-    ? `Tap a surface to place a ${getSpec(insertShape).label.toLowerCase()} · Drag to fill an area`
+    ? `Tap a surface to place ${
+        insertShape === 'spawnLocation'
+          ? 'a SpawnLocation'
+          : `a ${getSpec(insertShape).label.toLowerCase()}`
+      } · Drag to fill an area`
     : moving && selectedPart
       ? selectedParts.length > 1
         ? `Tap the ground to move ${selectedParts.length} parts`
@@ -786,6 +792,13 @@ export function AppShell({ project, onBack, onChange }: Props) {
           <p className="playnote" role="status">
             Play test · scripts do not run here
           </p>
+        )}
+        {!playing && (
+          <ViewCube
+            yaw={cameraAngle?.yaw ?? 45}
+            pitch={cameraAngle?.pitch ?? 19}
+            onView={(view) => viewportRef.current?.setView(view)}
+          />
         )}
         {!playing && cameraJoystickActive && cameraAngle && (
           <p className="camangle" role="status" aria-label="Camera angle">
@@ -970,6 +983,17 @@ export function AppShell({ project, onBack, onChange }: Props) {
                           part.id === selectedPart?.id ? setSize(part, axis, value) : part,
                         ),
                         `size-${axis}-${session}`,
+                        true,
+                      )
+                    }
+                    onRotation={(axis, value, session) =>
+                      commitParts(
+                        partsRef.current.map((part) =>
+                          part.id === selectedPart?.id
+                            ? setRotation(part, axis, value)
+                            : part,
+                        ),
+                        `rotation-${axis}-${session}`,
                         true,
                       )
                     }

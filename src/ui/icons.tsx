@@ -267,6 +267,14 @@ export const CornerWedgeIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const SpawnIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="3.5" y="6.5" width="17" height="11" rx="2" />
+    <circle cx="12" cy="12" r="2.2" />
+    <path d="M12 3v3.5M12 17.5V21M5 4.5l2 2.4M19 4.5l-2 2.4M3 12h2M19 12h2M5 19.5l2-2.4M19 19.5l-2-2.4" />
+  </Svg>
+)
+
 export const DuplicateIcon = (props: IconProps) => (
   <Svg {...props}>
     <rect x="8" y="8" width="12" height="12" rx="2" />
@@ -331,4 +339,5 @@ export const PART_ICONS: Record<PartShape, ComponentType<IconProps>> = {
   cylinder: CylinderIcon,
   wedge: WedgeIcon,
   cornerWedge: CornerWedgeIcon,
+  spawnLocation: SpawnIcon,
 }

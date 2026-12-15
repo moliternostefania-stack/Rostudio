@@ -11,6 +11,7 @@ const SHAPE_TOKEN: Record<PartShape, number> = {
   cylinder: 2,
   wedge: 3,
   cornerWedge: 4,
+  spawnLocation: 1,
 }
 /** `Enum.Material` for every material a part can be made of. */
 const MATERIAL_TOKEN: Record<PartMaterial, number> = {
@@ -81,19 +82,29 @@ function partItem(part: Part, referent: number): string {
   // A Roblox wedge's tall face is at +Z; ours is at -Z, so the export turns it
   // half a turn to slope the same way it does on the phone.
   const yaw = part.rotation[1] + (part.shape === 'wedge' ? 180 : 0)
-  return item(
-    referent,
-    [
-      name(part.name),
-      cframe(part.position[0], part.position[1], part.position[2], yaw),
-      vector3('size', part.size),
-      `<Color3uint8 name="Color3uint8">${color3uint8(part.color)}</Color3uint8>`,
-      `<token name="shape">${SHAPE_TOKEN[part.shape]}</token>`,
-      `<token name="Material">${MATERIAL_TOKEN[part.material]}</token>`,
-      `<float name="Transparency">${MATERIAL_TRANSPARENCY[part.material] ?? '0'}</float>`,
-      '<bool name="Anchored">true</bool>',
-    ],
-  )
+  const properties = [
+    name(part.name),
+    cframe(part.position[0], part.position[1], part.position[2], [
+      part.rotation[0],
+      yaw,
+      part.rotation[2],
+    ]),
+    vector3('size', part.size),
+    `<Color3uint8 name="Color3uint8">${color3uint8(part.color)}</Color3uint8>`,
+    `<token name="shape">${SHAPE_TOKEN[part.shape]}</token>`,
+    `<token name="Material">${MATERIAL_TOKEN[part.material]}</token>`,
+    `<float name="Transparency">${MATERIAL_TRANSPARENCY[part.material] ?? '0'}</float>`,
+    '<bool name="Anchored">true</bool>',
+  ]
+  if (part.shape === 'spawnLocation') {
+    properties.push(
+      '<bool name="Neutral">true</bool>',
+      '<bool name="Enabled">true</bool>',
+      '<float name="Duration">0</float>',
+    )
+  }
+  const className = part.shape === 'spawnLocation' ? 'SpawnLocation' : 'Part'
+  return item(referent, properties, className)
 }
 
 function baseplateItem(referent: number): string {
@@ -101,7 +112,7 @@ function baseplateItem(referent: number): string {
     referent,
     [
       name('Baseplate'),
-      cframe(0, -PLATE_HEIGHT / 2, 0, 0),
+      cframe(0, -PLATE_HEIGHT / 2, 0, [0, 0, 0]),
       vector3('size', [PLATE_SIZE, PLATE_HEIGHT, PLATE_SIZE]),
       `<Color3uint8 name="Color3uint8">${color3uint8('#a3a2a5')}</Color3uint8>`,
       `<token name="Material">${SMOOTH_PLASTIC}</token>`,
@@ -111,9 +122,9 @@ function baseplateItem(referent: number): string {
   )
 }
 
-function item(referent: number, properties: string[]): string {
+function item(referent: number, properties: string[], className = 'Part'): string {
   return [
-    `\t\t<Item class="Part" referent="RBX${referent}">`,
+    `\t\t<Item class="${className}" referent="RBX${referent}">`,
     '\t\t\t<Properties>',
     ...properties.map((line) => `\t\t\t\t${line}`),
     '\t\t\t</Properties>',
@@ -129,19 +140,34 @@ function vector3(field: string, [x, y, z]: [number, number, number]): string {
   return `<Vector3 name="${field}"><X>${num(x)}</X><Y>${num(y)}</Y><Z>${num(z)}</Z></Vector3>`
 }
 
-/** A CFrame turned by `yaw` degrees around the vertical axis. */
-function cframe(x: number, y: number, z: number, yaw: number): string {
-  const radians = (yaw * Math.PI) / 180
-  const cos = num(Math.cos(radians))
-  const sin = num(Math.sin(radians))
-  // The negated sine keeps the turn's direction the same as in the viewport.
-  const turned = sin === '0' ? '0' : `-${sin}`
+/** A CFrame turned by degrees around X, Y and Z, matching three's XYZ order. */
+function cframe(
+  x: number,
+  y: number,
+  z: number,
+  [rx, ry, rz]: [number, number, number],
+): string {
+  const a = Math.cos((rx * Math.PI) / 180)
+  const b = Math.sin((rx * Math.PI) / 180)
+  const c = Math.cos((ry * Math.PI) / 180)
+  const d = Math.sin((ry * Math.PI) / 180)
+  const e = Math.cos((rz * Math.PI) / 180)
+  const f = Math.sin((rz * Math.PI) / 180)
+  const m11 = c * e
+  const m12 = -c * f
+  const m13 = d
+  const m21 = a * f + b * e * d
+  const m22 = a * e - b * f * d
+  const m23 = -b * c
+  const m31 = b * f - a * e * d
+  const m32 = b * e + a * f * d
+  const m33 = a * c
   return [
     '<CoordinateFrame name="CFrame">',
     `<X>${num(x)}</X><Y>${num(y)}</Y><Z>${num(z)}</Z>`,
-    `<R00>${cos}</R00><R01>0</R01><R02>${sin}</R02>`,
-    '<R10>0</R10><R11>1</R11><R12>0</R12>',
-    `<R20>${turned}</R20><R21>0</R21><R22>${cos}</R22>`,
+    `<R00>${num(m11)}</R00><R01>${num(m12)}</R01><R02>${num(m13)}</R02>`,
+    `<R10>${num(m21)}</R10><R11>${num(m22)}</R11><R12>${num(m23)}</R12>`,
+    `<R20>${num(m31)}</R20><R21>${num(m32)}</R21><R22>${num(m33)}</R22>`,
     '</CoordinateFrame>',
   ].join('')
 }

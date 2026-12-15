@@ -157,12 +157,21 @@ export function InsertSheet({ shape, last, onPick, onBuild, onClose }: Props) {
           {PART_SPECS.map((spec) => {
             const Icon = PART_ICONS[spec.shape]
             return (
-              <button
-                key={spec.shape}
-                className="parttile"
-                aria-pressed={spec.shape === draft.shape}
-                onClick={() => onPick({ ...draft, shape: spec.shape })}
-              >
+                              <button
+                  key={spec.shape}
+                  className="parttile"
+                  aria-pressed={spec.shape === draft.shape}
+                  onClick={() =>
+                    onPick({
+                      ...draft,
+                      shape: spec.shape,
+                      // A spawn pad starts at its own flat 12 × 1 × 12 size.
+                      ...(spec.shape === 'spawnLocation' && draft.shape !== 'spawnLocation'
+                        ? { size: spec.size }
+                        : {}),
+                    })
+                  }
+                >
                 <span className="parttile-art" style={{ background: draft.color }}>
                   <Icon size={26} />
                 </span>

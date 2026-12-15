@@ -14,7 +14,7 @@ import { SCRIPT_KINDS } from './scripts'
 
 const STORAGE_KEY = 'rostudio.projects.v1'
 const TEMPLATE_IDS: TemplateId[] = ['baseplate', 'flat', 'empty']
-const PART_SHAPES: PartShape[] = ['block', 'sphere', 'cylinder', 'wedge', 'cornerWedge']
+const PART_SHAPES: PartShape[] = ['block', 'sphere', 'cylinder', 'wedge', 'cornerWedge', 'spawnLocation']
 const PART_MATERIALS: PartMaterial[] = [
   'SmoothPlastic',
   'Neon',

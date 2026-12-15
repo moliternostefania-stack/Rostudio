@@ -83,7 +83,7 @@ export type ViewportOptions = {
   callbacks: ViewportCallbacks
 }
 
-export type CameraView = 'top' | 'front' | 'iso'
+export type CameraView = 'top' | 'front' | 'back' | 'left' | 'right' | 'iso'
 
 export type ViewportHandle = {
   syncParts: (parts: Part[]) => void
@@ -368,6 +368,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
         // whatever colour it is now, so reapply the whole look each sync.
         applyMaterial(existing.material as THREE.MeshStandardMaterial, part, textureFor)
         existing.userData.material = part.material
+        syncSpawnDecal(existing, part)
         continue
       }
       const mesh = createPartMesh(part, textureFor)
@@ -397,8 +398,9 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   controls.enableRotate = !options.placing
   controls.minDistance = 6
   controls.maxDistance = options.template === 'empty' ? 700 : PLATE_SIZE * 1.2
-  controls.minPolarAngle = 0.1
-  controls.maxPolarAngle = Math.PI / 2 - 0.04
+  // Almost straight down and almost level, so Top view and the horizon are reachable.
+  controls.minPolarAngle = 0.001
+  controls.maxPolarAngle = Math.PI / 2 - 0.001
   controls.screenSpacePanning = false
   controls.update()
 
@@ -447,8 +449,17 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       }
     })
 
-  /** A spot with room for the character and a couple of steps in every direction. */
-  const spawnSpot = (boxes: PlayBox[]) => {
+  /** Where a play test starts: a SpawnLocation pad if the place has one, else clear ground. */
+  const spawnSpot = (boxes: PlayBox[]): { x: number; y: number; z: number } => {
+    const pad = [...partsById.values()].find((part) => part.shape === 'spawnLocation')
+    if (pad) {
+      const half = partShadow(pad.size, pad.rotation)
+      return {
+        x: pad.position[0],
+        y: pad.position[1] + half[1],
+        z: pad.position[2],
+      }
+    }
     const limit = (options.template === 'empty' ? EMPTY_FLOOR : PLATE_SIZE) / 2 - 1
     const candidates: { x: number; z: number; d: number }[] = []
     for (let x = -64; x <= 64; x += 4) {
@@ -464,9 +475,9 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
           spot.z + 5 < box.minZ ||
           spot.z - 5 > box.maxZ,
       )
-      if (clear) return { x: spot.x, z: spot.z }
+      if (clear) return { x: spot.x, y: 0, z: spot.z }
     }
-    return { x: 0, z: 0 }
+    return { x: 0, y: 0, z: 0 }
   }
 
   const stepPlay = (dt: number) => {
@@ -1069,7 +1080,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
         }
         const boxes = partBoxes()
         const spot = spawnSpot(boxes)
-        play = { x: spot.x, y: 0, z: spot.z, vy: 0, grounded: true, walk: 0, boxes }
+        play = { x: spot.x, y: spot.y, z: spot.z, vy: 0, grounded: true, walk: 0, boxes }
         playStick = { x: 0, y: 0 }
         cameraStick = { x: 0, y: 0 }
         avatar.group.visible = true
@@ -1141,8 +1152,12 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     setView(view) {
       const centre = controls.target.clone()
       const radius = camera.position.distanceTo(centre)
+      const lift = radius * 0.12
       if (view === 'top') camera.position.set(centre.x, centre.y + radius, centre.z + 0.01)
-      else if (view === 'front') camera.position.set(centre.x, centre.y + radius * 0.12, centre.z + radius)
+      else if (view === 'front') camera.position.set(centre.x, centre.y + lift, centre.z + radius)
+      else if (view === 'back') camera.position.set(centre.x, centre.y + lift, centre.z - radius)
+      else if (view === 'right') camera.position.set(centre.x + radius, centre.y + lift, centre.z)
+      else if (view === 'left') camera.position.set(centre.x - radius, centre.y + lift, centre.z)
       else camera.position.set(centre.x + radius * 0.62, centre.y + radius * 0.33, centre.z + radius * 0.62)
       controls.update()
       reportCameraAngle()
@@ -1916,7 +1931,79 @@ function createPartMesh(part: Part, textureFor: TextureFor): THREE.Mesh {
   mesh.userData.size = [part.size[0], part.size[1], part.size[2]]
   mesh.userData.signature = partSignature(part)
   mesh.userData.material = part.material
+  syncSpawnDecal(mesh, part)
   return mesh
+}
+
+let cachedSpawnDecal: THREE.CanvasTexture | null = null
+
+/** The white sunburst Roblox prints on a SpawnLocation, drawn once for every pad. */
+function spawnDecalTexture(): THREE.CanvasTexture {
+  if (cachedSpawnDecal) return cachedSpawnDecal
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('no 2d context for the spawn decal')
+  ctx.translate(128, 128)
+  ctx.fillStyle = 'rgba(255,255,255,0.94)'
+  for (let i = 0; i < 8; i += 1) {
+    ctx.save()
+    ctx.rotate((i * Math.PI) / 4)
+    ctx.beginPath()
+    ctx.moveTo(46, -13)
+    ctx.lineTo(104, -21)
+    ctx.lineTo(104, 21)
+    ctx.lineTo(46, 13)
+    ctx.closePath()
+    ctx.fill()
+    ctx.restore()
+  }
+  ctx.beginPath()
+  ctx.arc(0, 0, 36, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.globalCompositeOperation = 'destination-out'
+  ctx.beginPath()
+  ctx.arc(0, 0, 17, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.globalCompositeOperation = 'source-over'
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.anisotropy = 4
+  cachedSpawnDecal = texture
+  return texture
+}
+
+/** Keeps the SpawnLocation decal on top of the pad, and removes it for every other shape. */
+function syncSpawnDecal(mesh: THREE.Mesh, part: Part): void {
+  const existing = mesh.getObjectByName('spawn-decal') as THREE.Mesh | undefined
+  if (part.shape !== 'spawnLocation') {
+    if (!existing) return
+    existing.removeFromParent()
+    existing.geometry.dispose()
+    ;(existing.material as THREE.Material).dispose()
+    return
+  }
+  let decal = existing
+  if (!decal) {
+    decal = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({
+        map: spawnDecalTexture(),
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        toneMapped: false,
+      }),
+    )
+    decal.name = 'spawn-decal'
+    decal.renderOrder = 2
+    mesh.add(decal)
+  }
+  decal.position.set(0, part.size[1] / 2 + 0.03, 0)
+  decal.rotation.set(-Math.PI / 2, 0, 0)
+  decal.scale.set(part.size[0] * 0.64, part.size[2] * 0.64, 1)
 }
 
 function createPartMaterial(part: Part, textureFor: TextureFor): THREE.MeshStandardMaterial {
@@ -1956,6 +2043,7 @@ function partGeometry(part: Part): THREE.BufferGeometry {
   const [sx, sy, sz] = part.size
   switch (part.shape) {
     case 'block':
+    case 'spawnLocation':
       return new THREE.BoxGeometry(sx, sy, sz)
     case 'sphere':
       return new THREE.SphereGeometry(Math.min(sx, sy, sz) / 2, 32, 24)
@@ -2053,6 +2141,12 @@ function wedgeGeometry(sx: number, sy: number, sz: number): THREE.BufferGeometry
 }
 
 function disposeMesh(mesh: THREE.Mesh): void {
+  const decal = mesh.getObjectByName('spawn-decal') as THREE.Mesh | undefined
+  if (decal) {
+    decal.removeFromParent()
+    decal.geometry.dispose()
+    ;(decal.material as THREE.Material).dispose()
+  }
   mesh.geometry.dispose()
   disposeMaterial(mesh.material)
 }

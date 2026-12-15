@@ -12,6 +12,8 @@ type Props = {
   /** `session` changes each time a field is focused, so a whole entry is one undo step. */
   onPosition: (axis: Axis, value: number, session: number) => void
   onSize: (axis: Axis, value: number, session: number) => void
+  /** Free turn around each axis, in degrees. */
+  onRotation: (axis: Axis, value: number, session: number) => void
   onColor: (hex: string) => void
   onMaterial: (material: PartMaterial) => void
 }
@@ -68,7 +70,15 @@ function NumberField({ label, value, min, max, onCommit }: FieldProps) {
   )
 }
 
-export function PropertiesPanel({ part, count, onPosition, onSize, onColor, onMaterial }: Props) {
+export function PropertiesPanel({
+  part,
+  count,
+  onPosition,
+  onSize,
+  onRotation,
+  onColor,
+  onMaterial,
+}: Props) {
   if (!part) {
     return (
       <div className="empty">
@@ -118,6 +128,20 @@ export function PropertiesPanel({ part, count, onPosition, onSize, onColor, onMa
             min={1}
             max={512}
             onCommit={(value, session) => onSize(axis, value, session)}
+          />
+        ))}
+      </section>
+
+      <section className="prop-group">
+        <h3>Orientation · degrees</h3>
+        {AXES.map(({ axis, label }) => (
+          <NumberField
+            key={`rotation-${label}`}
+            label={label}
+            value={part.rotation[axis]}
+            min={-360}
+            max={360}
+            onCommit={(value, session) => onRotation(axis, value, session)}
           />
         ))}
       </section>

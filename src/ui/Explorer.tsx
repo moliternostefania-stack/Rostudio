@@ -68,6 +68,7 @@ const SHAPE_NOTE: Record<PartShape, string> = {
   cylinder: 'Rounded',
   wedge: 'Triangle',
   cornerWedge: 'Rounded corner',
+  spawnLocation: 'Spawn pad',
 }
 
 /** The services every place has, in the order Roblox Studio lists them. */
