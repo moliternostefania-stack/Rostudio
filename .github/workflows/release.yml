@@ -53,18 +53,25 @@ jobs:
           else
             RELEASE_RUN=no
           fi
+          MISSING=()
+          if [ -z "$KEYSTORE_BASE64" ]; then MISSING+=("ANDROID_KEYSTORE_BASE64"); fi
+          if [ -z "$KEYSTORE_PASSWORD" ]; then MISSING+=("ANDROID_KEYSTORE_PASSWORD"); fi
+          if [ -z "$KEY_ALIAS" ]; then MISSING+=("ANDROID_KEY_ALIAS"); fi
+          if [ -z "$KEY_PASSWORD" ]; then MISSING+=("ANDROID_KEY_PASSWORD"); fi
           if [ -n "$KEYSTORE_BASE64" ]; then
             printf '%s' "$KEYSTORE_BASE64" | base64 -d > android/rostudio-release.jks
             echo "Signing key restored from repository secrets."
-            if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-              echo "::error::The keystore is set, but ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS or ANDROID_KEY_PASSWORD is missing."
+          fi
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            if [ "$RELEASE_RUN" = yes ]; then
+              echo "::error::Missing release signing secrets: ${MISSING[*]}. Add all of them under Settings → Secrets and variables → Actions."
               exit 1
+            elif [ -n "$KEYSTORE_BASE64" ]; then
+              echo "::error::The keystore is set, but these secrets are missing: ${MISSING[*]}."
+              exit 1
+            else
+              echo "::warning::ANDROID_KEYSTORE_BASE64 is not set, so this APK is signed with a throwaway debug key and will NOT install as an update over a previous build."
             fi
-          elif [ "$RELEASE_RUN" = yes ]; then
-            echo "::error::ANDROID_KEYSTORE_BASE64 is not set. A release needs the project signing key so updates install over the old APK."
-            exit 1
-          else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set, so this APK is signed with a throwaway debug key and will NOT install as an update over a previous build."
           fi
 
       - name: Build release APK
