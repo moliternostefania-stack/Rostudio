@@ -3,7 +3,24 @@ export type TemplateId = 'baseplate' | 'flat' | 'empty'
 export type PartShape = 'block' | 'sphere' | 'cylinder' | 'wedge' | 'cornerWedge'
 
 /** The Roblox materials a part can be made of. */
-export type PartMaterial = 'SmoothPlastic' | 'Neon' | 'Glass' | 'Metal' | 'Wood'
+export type PartMaterial =
+  | 'SmoothPlastic'
+  | 'Neon'
+  | 'Glass'
+  | 'Metal'
+  | 'Wood'
+  | 'Brick'
+  | 'Concrete'
+  | 'Granite'
+  | 'Marble'
+  | 'Slate'
+  | 'Cobblestone'
+  | 'WoodPlanks'
+  | 'Grass'
+  | 'Sand'
+  | 'Fabric'
+  | 'Ice'
+  | 'DiamondPlate'
 
 /** An Explorer object that has no shape in the viewport. */
 export type ScriptKind = 'Script' | 'LocalScript' | 'ModuleScript' | 'Folder'

@@ -8,7 +8,7 @@ import {
 } from '../src/viewport/gizmo'
 import { START_CAMERA, VIEWPORT_FOV, partShadow } from '../src/viewport/createViewport'
 import { placeToRbxlx } from '../src/export/rbxlx'
-import type { Project } from '../src/types'
+import type { PartMaterial, Project } from '../src/types'
 
 type Vec3Tuple = [number, number, number]
 
@@ -210,8 +210,8 @@ function ringPoint(
  * Keeps a frame of the whole window so the view can be compared later, which is
  * how these tests check what the part actually renders as.
  */
-async function captureFrame(page: Page, name: string) {
-  await page.mouse.move(70, 120)
+async function captureFrame(page: Page, name: string, settle = true) {
+  if (settle) await page.mouse.move(70, 120)
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   const shot = (await page.screenshot()).toString('base64')
   await page.evaluate(
@@ -2790,4 +2790,158 @@ test('A wall drag begun on the seam between two parts lines up with the part it 
   expect(panel.map((part) => part.position[0])).toEqual([8, 8])
   expect(panel.map((part) => part.position[1]).sort((a, b) => a - b)).toEqual([2, 6])
   expect(new Set((await savedParts(page)).map((part) => `${part.position[0]}/${part.position[1]}/${part.position[2]}`)).size).toBe(4)
+})
+
+// ---------- textures, camera joystick and Play test ----------
+
+test('textured materials paint parts, save with the place and build from words', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  const box = await canvasBox(page)
+  await captureFrame(page, 'plastic-block')
+
+  // Block 1 is selected after the insert; Brick is a new textured material.
+  await openPanel(page, 'Properties')
+  await page.getByRole('button', { name: 'Brick', exact: true }).click()
+  await expect.poll(async () => (await savedParts(page))[0].material).toBe('Brick')
+  await closePanel(page)
+  await expect
+    .poll(async () => {
+      await captureFrame(page, 'brick-block')
+      return frameDiff(page, 'plastic-block', 'brick-block', box)
+    })
+    .toBeGreaterThan(800)
+
+  // The choice is kept with the place across a reload.
+  await page.reload()
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  await expect.poll(async () => (await savedParts(page))[0].material).toBe('Brick')
+
+  // The Insert sheet lists the textured materials, and plain words pick them.
+  await page.getByRole('button', { name: 'Insert part' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Insert part' })
+  await expect(sheet.getByRole('button', { name: 'Marble', exact: true })).toBeVisible()
+  await sheet.getByLabel('Describe parts').fill('a blue marble block')
+  await sheet.getByRole('button', { name: 'Build' }).click()
+  await expect(sheet.getByRole('status')).toContainText('Marble')
+  await expect.poll(async () => (await savedParts(page)).length).toBe(2)
+  const built = (await savedParts(page))[1]
+  expect(built.material).toBe('Marble')
+  expect(built.color).toBe('#0d69ac')
+})
+
+test('the .rbxlx export carries every textured material token', () => {
+  const tokens: [PartMaterial, string][] = [
+    ['WoodPlanks', '528'],
+    ['Marble', '784'],
+    ['Slate', '800'],
+    ['Concrete', '816'],
+    ['Granite', '832'],
+    ['Brick', '848'],
+    ['Cobblestone', '880'],
+    ['DiamondPlate', '1056'],
+    ['Grass', '1280'],
+    ['Sand', '1296'],
+    ['Fabric', '1312'],
+    ['Ice', '1536'],
+  ]
+  const project: Project = {
+    id: 'textured-export',
+    name: 'Textured export',
+    template: 'empty',
+    updatedAt: 0,
+    parts: tokens.map(([material], index) => ({
+      id: `part-${index}`,
+      name: `${material} part`,
+      shape: 'block',
+      position: [0, 2, index * 6],
+      size: [4, 4, 4],
+      rotation: [0, 0, 0],
+      color: '#a3a2a5',
+      material,
+    })),
+  }
+  const xml = placeToRbxlx(project)
+  for (const [material, token] of tokens) {
+    expect(xml, material).toContain(`<string name="Name">${material} part</string>`)
+    expect(xml, material).toContain(`<token name="Material">${token}</token>`)
+  }
+  // Ice is slightly see-through, like Glass.
+  expect(xml).toContain('<float name="Transparency">0.25</float>')
+})
+
+test('the camera joystick orbits the view and springs back on release', async ({ page }) => {
+  await newPlaceWithBlock(page)
+  const joystick = page.getByRole('group', { name: 'Camera joystick' })
+  await expect(joystick).toBeVisible()
+  const knob = joystick.locator('.joystick-knob')
+  await expect(knob).toHaveAttribute('data-active', 'false')
+  const box = await canvasBox(page)
+  await captureFrame(page, 'joystick-before')
+
+  const pad = await joystick.boundingBox()
+  if (!pad) throw new Error('the camera joystick has no box')
+  const cx = pad.x + pad.width / 2
+  const cy = pad.y + pad.height / 2
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await page.mouse.move(cx + 28, cy - 18, { steps: 4 })
+  await expect(knob).toHaveAttribute('data-active', 'true')
+  await expect
+    .poll(async () => {
+      await captureFrame(page, 'joystick-held', false)
+      return frameDiff(page, 'joystick-before', 'joystick-held', box)
+    })
+    .toBeGreaterThan(2000)
+
+  await page.mouse.up()
+  await expect(knob).toHaveAttribute('data-active', 'false')
+  expect(await knob.evaluate((element) => (element as HTMLElement).style.transform)).toBe('')
+})
+
+test('Play test walks and jumps a character, then returns to editing unchanged', async ({
+  page,
+}) => {
+  await newPlaceWithBlock(page)
+  const before = await savedParts(page)
+  const viewport = page.locator('.viewport')
+  await page.getByRole('button', { name: 'Play test' }).click()
+  await expect(page.getByRole('button', { name: 'Stop play test' })).toBeVisible()
+  await expect(viewport).toHaveAttribute('data-playing', 'true')
+  await expect(page.getByRole('toolbar', { name: 'Tools' })).toBeHidden()
+  const joystick = page.getByRole('group', { name: 'Move joystick' })
+  await expect(joystick).toBeVisible()
+
+  const playerPos = async () =>
+    ((await viewport.getAttribute('data-player')) ?? '').split(',').map(Number)
+  await expect.poll(async () => (await playerPos()).length).toBe(3)
+  const start = await playerPos()
+
+  const pad = await joystick.boundingBox()
+  if (!pad) throw new Error('the move joystick has no box')
+  const cx = pad.x + pad.width / 2
+  const cy = pad.y + pad.height / 2
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await page.mouse.move(cx + 28, cy, { steps: 4 })
+  await expect
+    .poll(async () => {
+      const pos = await playerPos()
+      return Math.hypot(pos[0] - start[0], pos[2] - start[2])
+    })
+    .toBeGreaterThan(2.5)
+  await page.mouse.up()
+
+  const groundY = (await playerPos())[1]
+  await page.getByRole('button', { name: 'Jump' }).click()
+  await expect
+    .poll(async () => (await playerPos())[1], { intervals: [25, 50, 100, 150] })
+    .toBeGreaterThan(groundY + 0.5)
+
+  await page.getByRole('button', { name: 'Stop play test' }).click()
+  await expect(page.getByRole('button', { name: 'Play test' })).toBeVisible()
+  await expect(page.getByRole('toolbar', { name: 'Tools' })).toBeVisible()
+  await expect(viewport).toHaveAttribute('data-playing', 'false')
+  expect(await savedParts(page)).toEqual(before)
 })

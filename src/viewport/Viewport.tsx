@@ -11,6 +11,8 @@ type Props = {
   moving: boolean
   tool: Tool
   multi: boolean
+  /** A play test is running: the character walks with the joystick. */
+  playing: boolean
   /** Camera moves and thumbnails, for the toolbar that sits over the view. */
   apiRef: MutableRefObject<ViewportHandle | null>
   onSelect: (id: string | null, additive: boolean) => void
@@ -31,6 +33,7 @@ export function Viewport({
   moving,
   tool,
   multi,
+  playing,
   apiRef,
   onSelect,
   onGroundPick,
@@ -52,7 +55,7 @@ export function Viewport({
     onGizmoDrag,
     onGizmoEnd,
   })
-  const latestRef = useRef({ parts, selectedIds, placing, moving, tool, multi })
+  const latestRef = useRef({ parts, selectedIds, placing, moving, tool, multi, playing })
 
   callbacksRef.current = {
     onSelect,
@@ -64,7 +67,7 @@ export function Viewport({
     onGizmoDrag,
     onGizmoEnd,
   }
-  latestRef.current = { parts, selectedIds, placing, moving, tool, multi }
+  latestRef.current = { parts, selectedIds, placing, moving, tool, multi, playing }
 
   useEffect(() => {
     const host = hostRef.current
@@ -118,6 +121,10 @@ export function Viewport({
   useEffect(() => {
     apiRef.current?.setMulti(multi)
   }, [multi, apiRef])
+
+  useEffect(() => {
+    apiRef.current?.setPlaying(playing)
+  }, [playing, apiRef])
 
   return <div className="viewport" ref={hostRef} />
 }

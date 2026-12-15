@@ -1,8 +1,9 @@
 # Rostudio
 
 A Roblox-Studio-style place builder that lives on your phone: a studded
-baseplate, part tools, a Properties panel, undo/redo, and a `.rbxlx` export you
-can open in Roblox Studio.
+baseplate, part tools, a Properties panel, textured materials, a camera
+joystick, a Play test mode, undo/redo, and a `.rbxlx` export you can open in
+Roblox Studio.
 
 Not affiliated with Roblox Corporation.
 

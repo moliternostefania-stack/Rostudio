@@ -47,6 +47,18 @@ export const MATERIALS: MaterialSpec[] = [
   { id: 'Glass', label: 'Glass', roughness: 0.06, metalness: 0, opacity: 0.34, glow: 0 },
   { id: 'Metal', label: 'Metal', roughness: 0.26, metalness: 1, opacity: 1, glow: 0 },
   { id: 'Wood', label: 'Wood', roughness: 0.94, metalness: 0, opacity: 1, glow: 0 },
+  { id: 'Brick', label: 'Brick', roughness: 0.92, metalness: 0, opacity: 1, glow: 0 },
+  { id: 'Concrete', label: 'Concrete', roughness: 0.95, metalness: 0, opacity: 1, glow: 0 },
+  { id: 'Granite', label: 'Granite', roughness: 0.78, metalness: 0.05, opacity: 1, glow: 0 },
+  { id: 'Marble', label: 'Marble', roughness: 0.3, metalness: 0.02, opacity: 1, glow: 0 },
+  { id: 'Slate', label: 'Slate', roughness: 0.85, metalness: 0.04, opacity: 1, glow: 0 },
+  { id: 'Cobblestone', label: 'Cobblestone', roughness: 0.94, metalness: 0, opacity: 1, glow: 0 },
+  { id: 'WoodPlanks', label: 'Wood planks', roughness: 0.9, metalness: 0, opacity: 1, glow: 0 },
+  { id: 'Grass', label: 'Grass', roughness: 0.96, metalness: 0, opacity: 1, glow: 0 },
+  { id: 'Sand', label: 'Sand', roughness: 0.97, metalness: 0, opacity: 1, glow: 0 },
+  { id: 'Fabric', label: 'Fabric', roughness: 0.98, metalness: 0, opacity: 1, glow: 0 },
+  { id: 'Ice', label: 'Ice', roughness: 0.08, metalness: 0, opacity: 0.72, glow: 0 },
+  { id: 'DiamondPlate', label: 'Diamond plate', roughness: 0.32, metalness: 0.85, opacity: 1, glow: 0 },
 ]
 
 export function getMaterial(id: PartMaterial): MaterialSpec {

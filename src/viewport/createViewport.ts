@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { PLATE_SIZE, STUD_GRID, getMaterial, partShadow, snapPlacement } from '../parts'
-import type { Part, TemplateId, Tool, Vec3 } from '../types'
+import type { Part, PartMaterial, TemplateId, Tool, Vec3 } from '../types'
 import { createGizmo, type GizmoChange, type GizmoHit } from './gizmo'
 
 export type PlacePoint = { x: number; z: number }
@@ -90,6 +90,13 @@ export type ViewportHandle = {
   setMoving: (moving: boolean) => void
   setTool: (tool: Tool) => void
   setMulti: (multi: boolean) => void
+  /** The camera joystick: x turns the view, y tilts it, both from -1 to 1. */
+  setCameraStick: (x: number, y: number) => void
+  /** A play test walks a character instead of editing the place. */
+  setPlaying: (playing: boolean) => void
+  /** The play-test joystick, relative to the camera. */
+  setPlayStick: (x: number, y: number) => void
+  jumpPlayer: () => void
   /** Ghosts the cells a drag would lay; null takes them away. */
   setFillPreview: (preview: FillPreview | null) => void
   /** Points the camera at these parts and backs off until they fit. */
@@ -208,10 +215,17 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   let moving = options.moving
   let tool = options.tool
   let multi = options.multi
+  let playing = false
+  let cameraStick = { x: 0, y: 0 }
+  let playStick = { x: 0, y: 0 }
 
   // The handles drawn around the selected parts for Move, Rotate and Scale.
   const gizmo = createGizmo(scene)
   const paintGizmo = () => {
+    if (playing) {
+      gizmo.update(null, tool)
+      return
+    }
     const chosen = selectedIds
       .map((id) => partMeshes.get(id))
       .filter((mesh): mesh is THREE.Mesh => mesh !== undefined)
@@ -277,6 +291,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   /** Roblox draws a blue box around every selected part; so do we. */
   const paintOutlines = () => {
     clearOutlines()
+    if (playing) return
     for (const id of selectedIds) {
       const mesh = partMeshes.get(id)
       if (!mesh) continue
@@ -296,6 +311,31 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
       mesh.add(outline)
       outlines.set(id, outline)
     }
+  }
+
+  const baseTextures = new Map<PartMaterial, HTMLCanvasElement>()
+  const textureFor = (part: Part): THREE.Texture | null => {
+    const paint = MATERIAL_PAINTERS[part.material]
+    if (!paint) return null
+    let canvas = baseTextures.get(part.material)
+    if (!canvas) {
+      canvas = document.createElement('canvas')
+      canvas.width = TEX_SIZE
+      canvas.height = TEX_SIZE
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return null
+      paint(ctx)
+      baseTextures.set(part.material, canvas)
+    }
+    const texture = new THREE.CanvasTexture(canvas)
+    texture.wrapS = THREE.RepeatWrapping
+    texture.wrapT = THREE.RepeatWrapping
+    texture.anisotropy = 4
+    texture.colorSpace = THREE.SRGBColorSpace
+    const repeatX = Math.max(1, Math.min(32, Math.round(Math.max(part.size[0], part.size[2]) / 4)))
+    const repeatY = Math.max(1, Math.min(32, Math.round(part.size[1] / 4)))
+    texture.repeat.set(repeatX, repeatY)
+    return texture
   }
 
   const syncParts = (parts: Part[]) => {
@@ -322,11 +362,11 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
         )
         // Colour and material both feed the surface, and a Neon part glows in
         // whatever colour it is now, so reapply the whole look each sync.
-        applyMaterial(existing.material as THREE.MeshStandardMaterial, part)
+        applyMaterial(existing.material as THREE.MeshStandardMaterial, part, textureFor)
         existing.userData.material = part.material
         continue
       }
-      const mesh = createPartMesh(part)
+      const mesh = createPartMesh(part, textureFor)
       partMeshes.set(part.id, mesh)
       partsGroup.add(mesh)
     }
@@ -357,6 +397,157 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   controls.maxPolarAngle = Math.PI / 2 - 0.04
   controls.screenSpacePanning = false
   controls.update()
+
+  // ---------- play test ----------
+
+  const avatar = createAvatar()
+  avatar.group.visible = false
+  scene.add(avatar.group)
+
+  type PlayBox = {
+    minX: number
+    maxX: number
+    minY: number
+    maxY: number
+    minZ: number
+    maxZ: number
+  }
+  type PlayState = {
+    x: number
+    y: number
+    z: number
+    vy: number
+    grounded: boolean
+    walk: number
+    boxes: PlayBox[]
+  }
+  let play: PlayState | null = null
+  let savedEditCamera: { position: THREE.Vector3; target: THREE.Vector3 } | null = null
+  const PLAY_RADIUS = 1.2
+  const PLAY_HEIGHT = 5.2
+  const PLAY_STEP = 0.35
+  const PLAY_SPEED = 22
+  const PLAY_GRAVITY = 90
+  const PLAY_JUMP = 32
+
+  const partBoxes = (): PlayBox[] =>
+    [...partsById.values()].map((part) => {
+      const half = partShadow(part.size, part.rotation)
+      return {
+        minX: part.position[0] - half[0],
+        maxX: part.position[0] + half[0],
+        minY: part.position[1] - half[1],
+        maxY: part.position[1] + half[1],
+        minZ: part.position[2] - half[2],
+        maxZ: part.position[2] + half[2],
+      }
+    })
+
+  /** A spot with room for the character and a couple of steps in every direction. */
+  const spawnSpot = (boxes: PlayBox[]) => {
+    const limit = (options.template === 'empty' ? EMPTY_FLOOR : PLATE_SIZE) / 2 - 1
+    const candidates: { x: number; z: number; d: number }[] = []
+    for (let x = -64; x <= 64; x += 4) {
+      for (let z = -64; z <= 64; z += 4) candidates.push({ x, z, d: x * x + z * z })
+    }
+    candidates.sort((a, b) => a.d - b.d)
+    for (const spot of candidates) {
+      if (Math.abs(spot.x) > limit || Math.abs(spot.z) > limit) continue
+      const clear = boxes.every(
+        (box) =>
+          spot.x + 5 < box.minX ||
+          spot.x - 5 > box.maxX ||
+          spot.z + 5 < box.minZ ||
+          spot.z - 5 > box.maxZ,
+      )
+      if (clear) return { x: spot.x, z: spot.z }
+    }
+    return { x: 0, z: 0 }
+  }
+
+  const stepPlay = (dt: number) => {
+    if (!play) return
+    const state = play
+    const forward = new THREE.Vector3().subVectors(controls.target, camera.position)
+    forward.y = 0
+    if (forward.lengthSq() < 1e-8) forward.set(0, 0, -1)
+    forward.normalize()
+    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize()
+    const wish = new THREE.Vector3()
+      .addScaledVector(forward, playStick.y)
+      .addScaledVector(right, playStick.x)
+    if (wish.lengthSq() > 1) wish.normalize()
+    const moving = wish.lengthSq() > 1e-4
+    const limit = (options.template === 'empty' ? EMPTY_FLOOR : PLATE_SIZE) / 2 - PLAY_RADIUS
+    const blocked = (x: number, y: number, z: number) =>
+      state.boxes.some(
+        (box) =>
+          x + PLAY_RADIUS > box.minX &&
+          x - PLAY_RADIUS < box.maxX &&
+          z + PLAY_RADIUS > box.minZ &&
+          z - PLAY_RADIUS < box.maxZ &&
+          box.maxY > y + PLAY_STEP &&
+          box.minY < y + PLAY_HEIGHT - 0.01,
+      )
+    const nextX = Math.max(-limit, Math.min(limit, state.x + wish.x * PLAY_SPEED * dt))
+    if (!blocked(nextX, state.y, state.z)) state.x = nextX
+    const nextZ = Math.max(-limit, Math.min(limit, state.z + wish.z * PLAY_SPEED * dt))
+    if (!blocked(state.x, state.y, nextZ)) state.z = nextZ
+
+    state.vy -= PLAY_GRAVITY * dt
+    let nextY = state.y + state.vy * dt
+    let support = 0
+    for (const box of state.boxes) {
+      const under =
+        state.x + PLAY_RADIUS > box.minX &&
+        state.x - PLAY_RADIUS < box.maxX &&
+        state.z + PLAY_RADIUS > box.minZ &&
+        state.z - PLAY_RADIUS < box.maxZ
+      if (under && box.maxY <= state.y + PLAY_STEP + 1e-6 && box.maxY > support) {
+        support = box.maxY
+      }
+    }
+    if (state.vy <= 0 && nextY <= support) {
+      nextY = support
+      state.vy = 0
+      state.grounded = true
+    } else {
+      state.grounded = false
+    }
+    state.y = nextY
+
+    if (moving) {
+      state.walk += dt * 10
+      avatar.group.rotation.y = Math.atan2(wish.x, wish.z)
+    }
+    const swing = moving ? Math.sin(state.walk) * 0.55 : 0
+    avatar.armL.rotation.x = swing
+    avatar.armR.rotation.x = -swing
+    avatar.legL.rotation.x = -swing
+    avatar.legR.rotation.x = swing
+    avatar.group.position.set(state.x, state.y, state.z)
+
+    // The camera rides along with the character, keeping the angle the player chose.
+    const target = new THREE.Vector3(state.x, state.y + 3.2, state.z)
+    const shift = target.clone().sub(controls.target)
+    controls.target.copy(target)
+    camera.position.add(shift)
+    container.dataset.player = `${state.x.toFixed(2)},${state.y.toFixed(2)},${state.z.toFixed(2)}`
+  }
+
+  const applyCameraStick = (dt: number) => {
+    if (cameraStick.x === 0 && cameraStick.y === 0) return
+    const offset = camera.position.clone().sub(controls.target)
+    const spherical = new THREE.Spherical().setFromVector3(offset)
+    spherical.theta -= cameraStick.x * 1.6 * dt
+    spherical.phi = THREE.MathUtils.clamp(
+      spherical.phi - cameraStick.y * 1.1 * dt,
+      controls.minPolarAngle + 0.01,
+      controls.maxPolarAngle - 0.01,
+    )
+    offset.setFromSpherical(spherical)
+    camera.position.copy(controls.target).add(offset)
+  }
 
   // ---------- taps ----------
 
@@ -414,7 +605,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   let drag: Drag | null = null
 
   const onGizmoDown = (event: PointerEvent) => {
-    if (selectedIds.length === 0 || placing) return
+    if (playing || selectedIds.length === 0 || placing) return
     const box = selectionBox()
     if (!box) return
     aim(event.clientX, event.clientY)
@@ -494,6 +685,8 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     multiTouch = false
     // Pinching or dragging is a camera move, never a tap.
     if (wasMulti) return
+    // In a play test taps steer nothing; the joystick walks the character.
+    if (playing) return
     // Inserting places from its own handlers, which know which face was
     // touched and can fill an area of parts.
     if (placing) return
@@ -704,7 +897,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   })
 
   const onPlaceDown = (event: PointerEvent) => {
-    if (!placing) return
+    if (!placing || playing) return
     placePointers.add(event.pointerId)
     if (placePointers.size > 1) {
       // A second finger means pinch or pan, not a placement.
@@ -805,7 +998,13 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   observer.observe(container)
   resize()
 
+  let lastFrame = performance.now()
   renderer.setAnimationLoop(() => {
+    const now = performance.now()
+    const dt = Math.min(Math.max((now - lastFrame) / 1000, 0), 0.05)
+    lastFrame = now
+    if (playing) stepPlay(dt)
+    else applyCameraStick(dt)
     controls.update()
     gizmo.setCamera(camera, container.clientHeight || 1)
     // Keep the shadow box centred on what the camera is looking at, so parts
@@ -829,6 +1028,62 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
     },
     setMulti(next) {
       multi = next
+    },
+    setCameraStick(x, y) {
+      cameraStick = { x, y }
+    },
+    setPlayStick(x, y) {
+      playStick = { x, y }
+    },
+    jumpPlayer() {
+      if (playing && play && play.grounded) {
+        play.vy = PLAY_JUMP
+        play.grounded = false
+      }
+    },
+    setPlaying(next) {
+      if (next === playing) return
+      playing = next
+      if (playing) {
+        savedEditCamera = {
+          position: camera.position.clone(),
+          target: controls.target.clone(),
+        }
+        const boxes = partBoxes()
+        const spot = spawnSpot(boxes)
+        play = { x: spot.x, y: 0, z: spot.z, vy: 0, grounded: true, walk: 0, boxes }
+        playStick = { x: 0, y: 0 }
+        cameraStick = { x: 0, y: 0 }
+        avatar.group.visible = true
+        avatar.group.position.set(play.x, play.y, play.z)
+        const offset = camera.position.clone().sub(controls.target)
+        const distance = THREE.MathUtils.clamp(offset.length() || 28, 20, 40)
+        offset.normalize()
+        const target = new THREE.Vector3(play.x, play.y + 3.2, play.z)
+        controls.target.copy(target)
+        camera.position.copy(target).addScaledVector(offset, distance)
+        controls.enableRotate = true
+        controls.enabled = true
+        clearOutlines()
+        gizmo.update(null, tool)
+        container.dataset.playing = 'true'
+        container.dataset.player = `${play.x.toFixed(2)},${play.y.toFixed(2)},${play.z.toFixed(2)}`
+      } else {
+        avatar.group.visible = false
+        play = null
+        playStick = { x: 0, y: 0 }
+        if (savedEditCamera) {
+          camera.position.copy(savedEditCamera.position)
+          controls.target.copy(savedEditCamera.target)
+          savedEditCamera = null
+        }
+        controls.enableRotate = !placing
+        controls.update()
+        container.dataset.playing = 'false'
+        delete container.dataset.player
+        paintOutlines()
+        paintGizmo()
+      }
     },
     focus(ids) {
       // With nothing selected, frame the whole build instead of a point in
@@ -1274,8 +1529,356 @@ function drawCloud(
 // The shadow maths lives with the part model, so placement and framing share it.
 export { partShadow } from '../parts'
 
-function createPartMesh(part: Part): THREE.Mesh {
-  const mesh = new THREE.Mesh(partGeometry(part), createPartMaterial(part))
+const TEX_SIZE = 128
+
+type TextureFor = (part: Part) => THREE.Texture | null
+
+/** Small deterministic random numbers, so a texture never flickers between renders. */
+function seeded(seed: number): () => number {
+  let value = seed >>> 0
+  return () => {
+    value = (value * 1664525 + 1013904223) >>> 0
+    return value / 4294967296
+  }
+}
+
+type Painter = (ctx: CanvasRenderingContext2D) => void
+
+/** How each textured material is painted, in white and grey so the part colour tints it. */
+const MATERIAL_PAINTERS: Partial<Record<PartMaterial, Painter>> = {
+  Wood(ctx) {
+    ctx.fillStyle = '#f1ede4'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    for (let i = 0; i < 26; i += 1) {
+      const x = (i * 23) % TEX_SIZE
+      ctx.strokeStyle = i % 3 === 0 ? 'rgba(96,78,52,0.35)' : 'rgba(255,255,255,0.35)'
+      ctx.lineWidth = 1 + (i % 3)
+      ctx.beginPath()
+      ctx.moveTo(x, 0)
+      for (let y = 0; y <= TEX_SIZE; y += 8) {
+        ctx.lineTo(x + Math.sin((y + i * 13) * 0.08) * 4, y)
+      }
+      ctx.stroke()
+    }
+  },
+  Metal(ctx) {
+    ctx.fillStyle = '#f0f0f0'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    const rnd = seeded(43)
+    for (let y = 0; y < TEX_SIZE; y += 2) {
+      ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.5)' : 'rgba(80,80,80,0.18)'
+      ctx.fillRect(0, y, TEX_SIZE, 1)
+    }
+  },
+  Brick(ctx) {
+    ctx.fillStyle = '#f5f5f5'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    const rowH = 32
+    for (let row = 0; row < 4; row += 1) {
+      const y = row * rowH
+      const offset = row % 2 === 0 ? 0 : 32
+      for (let col = 0; col < 2; col += 1) {
+        const x = (offset + col * 64) % TEX_SIZE
+        ctx.fillStyle = (row + col) % 2 === 0 ? '#ffffff' : '#e3e3e3'
+        ctx.fillRect(x, y + 3, 62, rowH - 5)
+        ctx.fillStyle = 'rgba(255,255,255,0.45)'
+        ctx.fillRect(x, y + 3, 62, 3)
+      }
+      ctx.fillStyle = '#737373'
+      ctx.fillRect(0, y, TEX_SIZE, 4)
+      for (let x = offset; x < TEX_SIZE + offset; x += 64) {
+        ctx.fillRect(x % TEX_SIZE, y, 4, rowH)
+      }
+    }
+  },
+  Concrete(ctx) {
+    ctx.fillStyle = '#f0f0f0'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    const rnd = seeded(11)
+    for (let i = 0; i < 1100; i += 1) {
+      const x = rnd() * TEX_SIZE
+      const y = rnd() * TEX_SIZE
+      ctx.fillStyle = rnd() > 0.5 ? 'rgba(120,120,120,0.35)' : 'rgba(255,255,255,0.55)'
+      const size = 1 + rnd() * 2.5
+      ctx.fillRect(x, y, size, size)
+    }
+    for (let i = 0; i < 12; i += 1) {
+      const x = rnd() * TEX_SIZE
+      const y = rnd() * TEX_SIZE
+      const radius = 18 + rnd() * 18
+      const grad = ctx.createRadialGradient(x, y, 1, x, y, radius)
+      grad.addColorStop(0, 'rgba(110,110,110,0.18)')
+      grad.addColorStop(1, 'rgba(110,110,110,0)')
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      ctx.arc(x, y, radius, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.strokeStyle = 'rgba(90,90,90,0.5)'
+    ctx.lineWidth = 1.5
+    ctx.beginPath()
+    ctx.moveTo(10, 100)
+    ctx.lineTo(40, 86)
+    ctx.lineTo(62, 92)
+    ctx.lineTo(90, 72)
+    ctx.stroke()
+  },
+  Granite(ctx) {
+    ctx.fillStyle = '#ececec'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    const rnd = seeded(19)
+    const tones = ['rgba(70,70,70,0.55)', 'rgba(130,130,130,0.5)', 'rgba(255,255,255,0.7)']
+    for (let i = 0; i < 1400; i += 1) {
+      ctx.fillStyle = tones[i % tones.length]
+      const size = 1 + rnd() * 3
+      ctx.fillRect(rnd() * TEX_SIZE, rnd() * TEX_SIZE, size, size)
+    }
+  },
+  Marble(ctx) {
+    ctx.fillStyle = '#f7f7f7'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    const rnd = seeded(23)
+    for (let vein = 0; vein < 5; vein += 1) {
+      const y0 = rnd() * TEX_SIZE
+      ctx.strokeStyle = vein % 2 === 0 ? 'rgba(110,110,110,0.55)' : 'rgba(160,160,160,0.45)'
+      ctx.lineWidth = 1.5 + rnd() * 2
+      ctx.beginPath()
+      ctx.moveTo(-4, y0)
+      for (let x = 0; x <= TEX_SIZE; x += 8) {
+        ctx.lineTo(x, y0 + Math.sin((x + vein * 31) * 0.055) * 14 + Math.sin(x * 0.02 + vein) * 6)
+      }
+      ctx.stroke()
+    }
+    for (let i = 0; i < 10; i += 1) {
+      const x = rnd() * TEX_SIZE
+      const y = rnd() * TEX_SIZE
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.5)' : 'rgba(190,190,190,0.25)'
+      ctx.beginPath()
+      ctx.ellipse(x, y, 18 + rnd() * 12, 6 + rnd() * 6, rnd() * 3, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  },
+  Slate(ctx) {
+    ctx.fillStyle = '#efefef'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    const rnd = seeded(37)
+    for (let y = 0; y < TEX_SIZE; y += 8) {
+      ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.5)' : 'rgba(100,100,100,0.14)'
+      ctx.fillRect(0, y, TEX_SIZE, 4 + rnd() * 3)
+    }
+    ctx.strokeStyle = 'rgba(70,70,70,0.35)'
+    ctx.lineWidth = 1.2
+    for (let i = 0; i < 8; i += 1) {
+      const y = i * 17 + 5
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      ctx.lineTo(TEX_SIZE, y + (i % 2 ? 6 : -4))
+      ctx.stroke()
+    }
+  },
+  Cobblestone(ctx) {
+    ctx.fillStyle = '#7c7c7c'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    const rnd = seeded(53)
+    const cols = 4
+    const rows = 4
+    const width = TEX_SIZE / cols
+    const height = TEX_SIZE / rows
+    for (let row = 0; row < rows; row += 1) {
+      for (let col = 0; col < cols; col += 1) {
+        const cx = col * width + width / 2
+        const cy = row * height + height / 2
+        for (const shift of [0, -TEX_SIZE]) {
+          ctx.fillStyle = (row + col) % 2 === 0 ? '#e6e6e6' : '#d2d2d2'
+          ctx.beginPath()
+          ctx.ellipse(
+            cx + shift,
+            cy,
+            width * 0.42 + rnd() * 2,
+            height * 0.42 + rnd() * 2,
+            row % 2 ? 0.15 : -0.1,
+            0,
+            Math.PI * 2,
+          )
+          ctx.fill()
+          ctx.fillStyle = 'rgba(255,255,255,0.45)'
+          ctx.beginPath()
+          ctx.ellipse(cx + shift - 1, cy - 2, width * 0.24, height * 0.18, 0, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+    }
+  },
+  WoodPlanks(ctx) {
+    ctx.fillStyle = '#f0ece3'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    const rnd = seeded(67)
+    const plank = 32
+    for (let row = 0; row < 4; row += 1) {
+      const y = row * plank
+      ctx.fillStyle = row % 2 === 0 ? 'rgba(255,255,255,0.35)' : 'rgba(180,170,150,0.22)'
+      ctx.fillRect(0, y, TEX_SIZE, plank)
+      ctx.fillStyle = '#6d6d6d'
+      ctx.fillRect(0, y, TEX_SIZE, 4)
+      for (let i = 0; i < 6; i += 1) {
+        const gy = y + 8 + i * 4 + rnd() * 2
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(105,88,62,0.3)' : 'rgba(255,255,255,0.4)'
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        ctx.moveTo(0, gy)
+        for (let x = 0; x <= TEX_SIZE; x += 16) {
+          ctx.lineTo(x, gy + Math.sin((x + row * 29 + i * 7) * 0.1) * 2)
+        }
+        ctx.stroke()
+      }
+      const knot = (row * 53 + 17) % TEX_SIZE
+      ctx.strokeStyle = 'rgba(90,70,45,0.4)'
+      ctx.beginPath()
+      ctx.ellipse(knot, y + 18, 7, 4, 0, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+  },
+  Grass(ctx) {
+    ctx.fillStyle = '#e6efe0'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    const rnd = seeded(71)
+    for (let i = 0; i < 900; i += 1) {
+      const x = rnd() * TEX_SIZE
+      const y = rnd() * TEX_SIZE
+      const length = 4 + rnd() * 8
+      ctx.strokeStyle = rnd() > 0.5 ? 'rgba(70,120,50,0.5)' : 'rgba(220,245,200,0.6)'
+      ctx.lineWidth = 1 + rnd()
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.lineTo(x + (rnd() - 0.5) * 4, y - length)
+      ctx.stroke()
+    }
+  },
+  Sand(ctx) {
+    ctx.fillStyle = '#f4f1e6'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    const rnd = seeded(83)
+    for (let i = 0; i < 1400; i += 1) {
+      ctx.fillStyle = rnd() > 0.5 ? 'rgba(160,140,95,0.28)' : 'rgba(255,255,255,0.55)'
+      ctx.fillRect(rnd() * TEX_SIZE, rnd() * TEX_SIZE, 1 + rnd() * 1.8, 1 + rnd() * 1.8)
+    }
+    for (let i = 0; i < 5; i += 1) {
+      const y = i * 27 + 10
+      ctx.strokeStyle = 'rgba(160,140,95,0.22)'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      for (let x = 0; x <= TEX_SIZE; x += 8) {
+        ctx.lineTo(x, y + Math.sin(x * 0.07 + i) * 3)
+      }
+      ctx.stroke()
+    }
+  },
+  Fabric(ctx) {
+    ctx.fillStyle = '#f2f2f2'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    for (let i = 0; i < TEX_SIZE; i += 8) {
+      ctx.fillStyle = 'rgba(70,70,70,0.22)'
+      ctx.fillRect(i, 0, 3, TEX_SIZE)
+      ctx.fillStyle = 'rgba(70,70,70,0.16)'
+      ctx.fillRect(0, i, TEX_SIZE, 3)
+      ctx.fillStyle = 'rgba(255,255,255,0.45)'
+      ctx.fillRect(i + 4, 0, 2, TEX_SIZE)
+      ctx.fillRect(0, i + 4, TEX_SIZE, 2)
+    }
+  },
+  Ice(ctx) {
+    ctx.fillStyle = '#e9f5fb'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    const rnd = seeded(97)
+    for (let i = 0; i < 8; i += 1) {
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(255,255,255,0.85)' : 'rgba(120,160,185,0.5)'
+      ctx.lineWidth = 1 + rnd() * 2
+      ctx.beginPath()
+      let x = rnd() * TEX_SIZE
+      let y = 0
+      ctx.moveTo(x, y)
+      for (let step = 0; step < 4; step += 1) {
+        x += (rnd() - 0.5) * 34
+        y += 24 + rnd() * 14
+        ctx.lineTo(x, y)
+      }
+      ctx.stroke()
+    }
+    for (let i = 0; i < 5; i += 1) {
+      ctx.fillStyle = 'rgba(255,255,255,0.25)'
+      ctx.beginPath()
+      ctx.moveTo(rnd() * TEX_SIZE, rnd() * TEX_SIZE)
+      ctx.lineTo(rnd() * TEX_SIZE, rnd() * TEX_SIZE)
+      ctx.lineTo(rnd() * TEX_SIZE, rnd() * TEX_SIZE)
+      ctx.closePath()
+      ctx.fill()
+    }
+  },
+  DiamondPlate(ctx) {
+    ctx.fillStyle = '#e4e4e4'
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE)
+    for (let y = 0; y < TEX_SIZE; y += 32) {
+      for (let x = 0; x < TEX_SIZE; x += 32) {
+        const cx = x + 16 + ((y / 32) % 2 ? 16 : 0)
+        const cy = y + 16
+        ctx.save()
+        ctx.translate(cx % TEX_SIZE, cy)
+        ctx.rotate(Math.PI / 4)
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(-8, -3, 16, 6)
+        ctx.fillStyle = 'rgba(70,70,70,0.45)'
+        ctx.fillRect(-8, 1, 16, 3)
+        ctx.restore()
+      }
+    }
+  },
+}
+
+/** The blocky play-test character, built from boxes like a classic avatar. */
+function createAvatar(): {
+  group: THREE.Group
+  armL: THREE.Group
+  armR: THREE.Group
+  legL: THREE.Group
+  legR: THREE.Group
+} {
+  const group = new THREE.Group()
+  const skin = new THREE.MeshStandardMaterial({ color: '#f5cd30', roughness: 0.62, metalness: 0 })
+  const shirt = new THREE.MeshStandardMaterial({ color: '#0d69ac', roughness: 0.7, metalness: 0 })
+  const pants = new THREE.MeshStandardMaterial({ color: '#4b974b', roughness: 0.75, metalness: 0 })
+  const add = (
+    parent: THREE.Object3D,
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+  ) => {
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.position.set(x, y, z)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    parent.add(mesh)
+  }
+  add(group, new THREE.BoxGeometry(2, 2, 1), shirt, 0, 3, 0)
+  add(group, new THREE.BoxGeometry(1.35, 1.35, 1.35), skin, 0, 4.7, 0)
+  const limb = (x: number, y: number, width: number, material: THREE.Material) => {
+    const pivot = new THREE.Group()
+    pivot.position.set(x, y, 0)
+    add(pivot, new THREE.BoxGeometry(width, 2, 1), material, 0, -1, 0)
+    group.add(pivot)
+    return pivot
+  }
+  const armL = limb(-1.45, 4, 0.9, skin)
+  const armR = limb(1.45, 4, 0.9, skin)
+  const legL = limb(-0.55, 2, 1, pants)
+  const legR = limb(0.55, 2, 1, pants)
+  return { group, armL, armR, legL, legR }
+}
+
+function createPartMesh(part: Part, textureFor: TextureFor): THREE.Mesh {
+  const mesh = new THREE.Mesh(partGeometry(part), createPartMaterial(part, textureFor))
   mesh.position.set(part.position[0], part.position[1], part.position[2])
   mesh.rotation.set(
     THREE.MathUtils.degToRad(part.rotation[0]),
@@ -1291,14 +1894,14 @@ function createPartMesh(part: Part): THREE.Mesh {
   return mesh
 }
 
-function createPartMaterial(part: Part): THREE.MeshStandardMaterial {
+function createPartMaterial(part: Part, textureFor: TextureFor): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial()
-  applyMaterial(material, part)
+  applyMaterial(material, part, textureFor)
   return material
 }
 
 /** Roblox materials are a handful of surface looks; so are ours. */
-function applyMaterial(material: THREE.MeshStandardMaterial, part: Part): void {
+function applyMaterial(material: THREE.MeshStandardMaterial, part: Part, textureFor: TextureFor): void {
   const spec = getMaterial(part.material)
   material.color.set(part.color)
   material.roughness = spec.roughness
@@ -1307,6 +1910,15 @@ function applyMaterial(material: THREE.MeshStandardMaterial, part: Part): void {
   material.opacity = spec.opacity
   material.emissive.set(spec.glow > 0 ? part.color : '#000000')
   material.emissiveIntensity = spec.glow
+  const key = `${part.material}:${part.size[0]}x${part.size[1]}x${part.size[2]}`
+  if (material.userData.textureKey !== key) {
+    if (material.map) {
+      material.map.dispose()
+      material.map = null
+    }
+    material.map = textureFor(part)
+    material.userData.textureKey = key
+  }
   material.needsUpdate = true
 }
 
@@ -1361,8 +1973,15 @@ function cornerWedgeGeometry(sx: number, sy: number, sz: number): THREE.BufferGe
     positions[index * 3 + 2] = vertex[2]
   })
 
+  const uvs = new Float32Array(triangles.length * 2)
+  triangles.forEach((vertex, index) => {
+    uvs[index * 2] = (vertex[0] + hx) / sx
+    uvs[index * 2 + 1] = (vertex[1] + hy) / sy
+  })
+
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
   geometry.computeVertexNormals()
   return geometry
 }
@@ -1395,8 +2014,15 @@ function wedgeGeometry(sx: number, sy: number, sz: number): THREE.BufferGeometry
     positions[index * 3 + 2] = vertex[2]
   })
 
+  const uvs = new Float32Array(triangles.length * 2)
+  triangles.forEach((vertex, index) => {
+    uvs[index * 2] = (vertex[0] + hx) / sx
+    uvs[index * 2 + 1] = (vertex[1] + hy) / sy
+  })
+
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
   geometry.computeVertexNormals()
   return geometry
 }
@@ -1407,6 +2033,11 @@ function disposeMesh(mesh: THREE.Mesh): void {
 }
 
 function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
-  if (Array.isArray(material)) material.forEach((entry) => entry.dispose())
-  else material.dispose()
+  if (Array.isArray(material)) {
+    material.forEach((entry) => disposeMaterial(entry))
+    return
+  }
+  const standard = material as THREE.MeshStandardMaterial
+  if (standard.map) standard.map.dispose()
+  material.dispose()
 }

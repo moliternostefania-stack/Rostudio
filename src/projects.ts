@@ -15,7 +15,25 @@ import { SCRIPT_KINDS } from './scripts'
 const STORAGE_KEY = 'rostudio.projects.v1'
 const TEMPLATE_IDS: TemplateId[] = ['baseplate', 'flat', 'empty']
 const PART_SHAPES: PartShape[] = ['block', 'sphere', 'cylinder', 'wedge', 'cornerWedge']
-const PART_MATERIALS: PartMaterial[] = ['SmoothPlastic', 'Neon', 'Glass', 'Metal', 'Wood']
+const PART_MATERIALS: PartMaterial[] = [
+  'SmoothPlastic',
+  'Neon',
+  'Glass',
+  'Metal',
+  'Wood',
+  'Brick',
+  'Concrete',
+  'Granite',
+  'Marble',
+  'Slate',
+  'Cobblestone',
+  'WoodPlanks',
+  'Grass',
+  'Sand',
+  'Fabric',
+  'Ice',
+  'DiamondPlate',
+]
 
 export function loadProjects(): Project[] {
   try {

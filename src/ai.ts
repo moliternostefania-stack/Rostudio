@@ -166,8 +166,20 @@ const COLOR_WORDS: { words: RegExp; hex: string; name: string }[] = [
 const MATERIAL_WORDS: { words: RegExp; material: PartMaterial }[] = [
   { words: /\b(neon|glow|glowing|light)\b/, material: 'Neon' },
   { words: /\b(glass|clear|transparent|see-?through)\b/, material: 'Glass' },
+  { words: /\b(diamond ?plate|tread ?plate)\b/, material: 'DiamondPlate' },
+  { words: /\b(cobblestone|cobble)\b/, material: 'Cobblestone' },
+  { words: /\bconcrete\b|\bcement\b/, material: 'Concrete' },
+  { words: /\bgranite\b/, material: 'Granite' },
+  { words: /\bmarble\b/, material: 'Marble' },
+  { words: /\bslate\b/, material: 'Slate' },
+  { words: /\bbricks?\b/, material: 'Brick' },
+  { words: /\b(wood ?planks?|planks?|floorboards?)\b/, material: 'WoodPlanks' },
+  { words: /\b(grass|lawn|turf)\b/, material: 'Grass' },
+  { words: /\bsand\b/, material: 'Sand' },
+  { words: /\b(fabric|cloth|woven)\b/, material: 'Fabric' },
+  { words: /\b(ice|icy)\b/, material: 'Ice' },
   { words: /\b(metal|steel|iron|chrome)\b/, material: 'Metal' },
-  { words: /\b(wood|wooden|plank)\b/, material: 'Wood' },
+  { words: /\b(wood|wooden)\b/, material: 'Wood' },
 ]
 
 const SHAPE_WORDS: { words: RegExp; shape: PartShape }[] = [

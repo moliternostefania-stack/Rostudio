@@ -19,6 +19,24 @@ const MATERIAL_TOKEN: Record<PartMaterial, number> = {
   Glass: 1568,
   Metal: 1088,
   Wood: 512,
+  Brick: 848,
+  Concrete: 816,
+  Granite: 832,
+  Marble: 784,
+  Slate: 800,
+  Cobblestone: 880,
+  WoodPlanks: 528,
+  Grass: 1280,
+  Sand: 1296,
+  Fabric: 1312,
+  Ice: 1536,
+  DiamondPlate: 1056,
+}
+
+/** How see-through a material is in the export; only Glass and Ice let light in. */
+const MATERIAL_TRANSPARENCY: Partial<Record<PartMaterial, string>> = {
+  Glass: '0.35',
+  Ice: '0.25',
 }
 /** `Enum.Material.SmoothPlastic`, for the baseplate. */
 const SMOOTH_PLASTIC = 272
@@ -72,7 +90,7 @@ function partItem(part: Part, referent: number): string {
       `<Color3uint8 name="Color3uint8">${color3uint8(part.color)}</Color3uint8>`,
       `<token name="shape">${SHAPE_TOKEN[part.shape]}</token>`,
       `<token name="Material">${MATERIAL_TOKEN[part.material]}</token>`,
-      `<float name="Transparency">${part.material === 'Glass' ? '0.35' : '0'}</float>`,
+      `<float name="Transparency">${MATERIAL_TRANSPARENCY[part.material] ?? '0'}</float>`,
       '<bool name="Anchored">true</bool>',
     ],
   )

@@ -58,6 +58,7 @@ import {
 import type { GizmoChange } from '../viewport/gizmo'
 import { Explorer } from './Explorer'
 import { InsertSheet } from './InsertSheet'
+import { Joystick } from './Joystick'
 import { McpPanel } from './McpPanel'
 import { PartToolTray } from './PartToolTray'
 import { PropertiesPanel } from './PropertiesPanel'
@@ -113,6 +114,8 @@ export function AppShell({ project, onBack, onChange }: Props) {
   /** The script whose code editor is open, if any. */
   const [editingScriptId, setEditingScriptId] = useState<string | null>(null)
   const [multi, setMulti] = useState(false)
+  /** A play test walks a character through the place instead of editing it. */
+  const [playing, setPlaying] = useState(false)
   const [clipboardCount, setClipboardCount] = useState(0)
   /** How many parts a live drag would lay; null while no drag is running. */
   const [previewCount, setPreviewCount] = useState<number | null>(null)
@@ -149,6 +152,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
     if (!Capacitor.isNativePlatform()) return
     let remove: (() => void) | undefined
     void DeviceApp.addListener('backButton', () => {
+      if (playing) return setPlaying(false)
       if (settingsOpen) return setSettingsOpen(false)
       if (editingScriptId) return setEditingScriptId(null)
       if (panel) return setPanel(null)
@@ -170,7 +174,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
       remove = () => void listener.remove()
     })
     return () => remove?.()
-  }, [settingsOpen, editingScriptId, panel, publishOpen, insertOpen, insertShape, tool, selectedIds])
+  }, [playing, settingsOpen, editingScriptId, panel, publishOpen, insertOpen, insertShape, tool, selectedIds])
 
   const { canUndo, canRedo, record, undo, redo } = usePartHistory()
 
@@ -694,6 +698,24 @@ export function AppShell({ project, onBack, onChange }: Props) {
     setTool(next)
   }
 
+  /** Starts or stops a play test. The place and its history stay untouched. */
+  const togglePlay = () => {
+    if (playing) {
+      setPlaying(false)
+      return
+    }
+    setPanel(null)
+    setInsertOpen(false)
+    setPublishOpen(false)
+    setSettingsOpen(false)
+    setEditingScriptId(null)
+    setInsertShape(null)
+    setTool('select')
+    setPreviewCount(null)
+    viewportRef.current?.setFillPreview(null)
+    setPlaying(true)
+  }
+
   const hint = tool === 'delete'
     ? 'Swipe across parts to erase them · Undo puts them back'
     : insertShape
@@ -722,6 +744,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
         onRedo={redoEdit}
         onPublish={() => setPublishOpen(true)}
         onSettings={() => setSettingsOpen(true)}
+        locked={playing}
       />
 
       <div className="stage">
@@ -733,6 +756,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
           moving={moving}
           tool={tool}
           multi={multi}
+          playing={playing}
           apiRef={viewportRef}
           onSelect={selectPart}
           onGroundPick={groundPick}
@@ -743,7 +767,20 @@ export function AppShell({ project, onBack, onChange }: Props) {
           onGizmoDrag={dragGizmo}
           onGizmoEnd={endGizmo}
         />
-        {(insertShape !== null || tool === 'delete') && previewCount !== null ? (
+        <button
+          className="playbtn"
+          aria-pressed={playing}
+          aria-label={playing ? 'Stop play test' : 'Play test'}
+          onClick={togglePlay}
+        >
+          {playing ? 'Stop' : 'Play'}
+        </button>
+        {playing && (
+          <p className="playnote" role="status">
+            Play test · scripts do not run here
+          </p>
+        )}
+        {!playing && (insertShape !== null || tool === 'delete') && previewCount !== null ? (
           <p className="fillcount" role="status">
             {tool === 'delete'
               ? `Erase ${previewCount} ${previewCount === 1 ? 'part' : 'parts'}`
@@ -752,46 +789,70 @@ export function AppShell({ project, onBack, onChange }: Props) {
                 : `${previewCount} parts`}
           </p>
         ) : null}
-        <ToolRail
-          tool={tool}
-          multi={multi}
-          onSelect={selectTool}
-          onToggleMulti={() => setMulti((on) => !on)}
+        {!playing && (
+          <ToolRail
+            tool={tool}
+            multi={multi}
+            onSelect={selectTool}
+            onToggleMulti={() => setMulti((on) => !on)}
+          />
+        )}
+
+        {!playing && (
+          <div className="camerarail">
+            <button
+              aria-label="Focus camera"
+              onClick={() => viewportRef.current?.focus(selectedIds)}
+            >
+              <FocusIcon size={19} />
+            </button>
+            <button aria-label="Top view" onClick={() => viewportRef.current?.setView('top')}>
+              <GridIcon size={19} />
+            </button>
+            <button aria-label="Isometric view" onClick={() => viewportRef.current?.setView('iso')}>
+              <CubeIcon size={19} />
+            </button>
+          </div>
+        )}
+
+        {!playing && (
+          <div className="panelrail">
+            <button
+              aria-label="Explorer"
+              aria-pressed={panel === 'explorer'}
+              onClick={() => setPanel(panel === 'explorer' ? null : 'explorer')}
+            >
+              <LayersIcon size={20} />
+            </button>
+            <button
+              aria-label="Properties"
+              aria-pressed={panel === 'properties'}
+              onClick={() => setPanel(panel === 'properties' ? null : 'properties')}
+            >
+              <SlidersIcon size={20} />
+            </button>
+          </div>
+        )}
+
+        <Joystick
+          key={playing ? 'move' : 'camera'}
+          label={playing ? 'Move joystick' : 'Camera joystick'}
+          onChange={(x, y) => {
+            if (playing) viewportRef.current?.setPlayStick(x, y)
+            else viewportRef.current?.setCameraStick(x, y)
+          }}
         />
-
-        <div className="camerarail">
+        {playing && (
           <button
-            aria-label="Focus camera"
-            onClick={() => viewportRef.current?.focus(selectedIds)}
+            className="jumpbtn"
+            aria-label="Jump"
+            onClick={() => viewportRef.current?.jumpPlayer()}
           >
-            <FocusIcon size={19} />
+            Jump
           </button>
-          <button aria-label="Top view" onClick={() => viewportRef.current?.setView('top')}>
-            <GridIcon size={19} />
-          </button>
-          <button aria-label="Isometric view" onClick={() => viewportRef.current?.setView('iso')}>
-            <CubeIcon size={19} />
-          </button>
-        </div>
+        )}
 
-        <div className="panelrail">
-          <button
-            aria-label="Explorer"
-            aria-pressed={panel === 'explorer'}
-            onClick={() => setPanel(panel === 'explorer' ? null : 'explorer')}
-          >
-            <LayersIcon size={20} />
-          </button>
-          <button
-            aria-label="Properties"
-            aria-pressed={panel === 'properties'}
-            onClick={() => setPanel(panel === 'properties' ? null : 'properties')}
-          >
-            <SlidersIcon size={20} />
-          </button>
-        </div>
-
-        {!panel && selectedPart && (tool === 'move' || tool === 'rotate' || tool === 'scale') && (
+        {!playing && !panel && selectedPart && (tool === 'move' || tool === 'rotate' || tool === 'scale') && (
           <PartToolTray
             tool={tool}
             part={selectedPart}
@@ -808,10 +869,12 @@ export function AppShell({ project, onBack, onChange }: Props) {
           />
         )}
 
-        <p className="hint">
-          {hint}
-          {clipboardCount > 0 && tool !== 'paste' ? ` · ${clipboardCount} copied` : ''}
-        </p>
+        {!playing && (
+          <p className="hint">
+            {hint}
+            {clipboardCount > 0 && tool !== 'paste' ? ` · ${clipboardCount} copied` : ''}
+          </p>
+        )}
 
         {panel && (
           <>
