@@ -13,18 +13,22 @@ import {
   partShadow,
   rotatePart,
   sameParts,
+  setCanCollide,
   setMaterial,
   setPosition,
   setRotation,
   setSize,
+  setTransparency,
   STUD_GRID,
 } from '../parts'
 import { describeParts, loadAiSettings, saveAiSettings, type AiSettings } from '../ai'
 import { usePartHistory } from '../history'
+import { DEFAULT_LIGHTING } from '../lighting'
 import { createScript, sameScripts, scriptIds } from '../scripts'
 import { TEMPLATE_LABEL } from '../templates'
 import type {
   InsertSettings,
+  LightingSettings,
   McpSettings,
   Part,
   PartMaterial,
@@ -60,6 +64,7 @@ import type { GizmoChange } from '../viewport/gizmo'
 import { Explorer } from './Explorer'
 import { InsertSheet } from './InsertSheet'
 import { Joystick } from './Joystick'
+import { LightingPanel } from './LightingPanel'
 import { McpPanel } from './McpPanel'
 import { PartToolTray } from './PartToolTray'
 import { PropertiesPanel } from './PropertiesPanel'
@@ -78,9 +83,10 @@ import {
   LayersIcon,
   ResetCameraIcon,
   SlidersIcon,
+  SunIcon,
 } from './icons'
 
-type Panel = 'explorer' | 'properties' | 'mcp'
+type Panel = 'explorer' | 'properties' | 'lighting' | 'mcp'
 type Axis = 0 | 1 | 2
 
 type Props = {
@@ -97,6 +103,11 @@ export function AppShell({ project, onBack, onChange }: Props) {
   // The MCP settings are saved with the place, outside the part history.
   const [mcp, setMcp] = useState<McpSettings>(() => project.mcp ?? { url: '', token: '' })
   const mcpRef = useRef(mcp)
+  // Lighting is saved with the place, outside the part history like MCP.
+  const [lighting, setLighting] = useState<LightingSettings>(
+    () => project.lighting ?? DEFAULT_LIGHTING,
+  )
+  const lightingRef = useRef(lighting)
   // The Insert tool starts from the last shape, size, colour and material used
   // in this place. They sit outside the part history, like the MCP settings.
   const [lastInsert, setLastInsert] = useState<InsertSettings>(
@@ -148,6 +159,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
       scripts: scriptsRef.current,
       insert: lastInsertRef.current,
       mcp: mcpRef.current,
+      lighting: lightingRef.current,
       updatedAt: Date.now(),
       thumbnail: thumbnail ?? undefined,
     })
@@ -197,6 +209,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
       scripts: nextScripts,
       insert: lastInsertRef.current,
       mcp: mcpRef.current,
+      lighting: lightingRef.current,
       updatedAt: Date.now(),
     })
     // A part can disappear under undo, so drop a selection that no longer exists.
@@ -213,6 +226,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
       ...project,
       insert: lastInsertRef.current,
       mcp: next,
+      lighting: lightingRef.current,
       updatedAt: Date.now(),
     })
   }
@@ -227,6 +241,22 @@ export function AppShell({ project, onBack, onChange }: Props) {
       scripts: scriptsRef.current,
       insert: next,
       mcp: mcpRef.current,
+      lighting: lightingRef.current,
+      updatedAt: Date.now(),
+    })
+  }
+
+  /** Saves the Lighting service with the place, as one plain edit. */
+  const saveLighting = (next: LightingSettings) => {
+    lightingRef.current = next
+    setLighting(next)
+    onChange({
+      ...project,
+      parts: partsRef.current,
+      scripts: scriptsRef.current,
+      insert: lastInsertRef.current,
+      mcp: mcpRef.current,
+      lighting: next,
       updatedAt: Date.now(),
     })
   }
@@ -769,6 +799,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
           tool={tool}
           multi={multi}
           playing={playing}
+          lighting={lighting}
           apiRef={viewportRef}
           onSelect={selectPart}
           onGroundPick={groundPick}
@@ -862,6 +893,13 @@ export function AppShell({ project, onBack, onChange }: Props) {
             >
               <SlidersIcon size={20} />
             </button>
+            <button
+              aria-label="Lighting"
+              aria-pressed={panel === 'lighting'}
+              onClick={() => setPanel(panel === 'lighting' ? null : 'lighting')}
+            >
+              <SunIcon size={20} />
+            </button>
           </div>
         )}
 
@@ -913,7 +951,15 @@ export function AppShell({ project, onBack, onChange }: Props) {
             <button className="scrim" aria-label="Close panel" onClick={() => setPanel(null)} />
             <aside
               className="drawer"
-              aria-label={panel === 'explorer' ? 'Explorer' : panel === 'properties' ? 'Properties' : 'MCP'}
+              aria-label={
+                panel === 'explorer'
+                  ? 'Explorer'
+                  : panel === 'properties'
+                    ? 'Properties'
+                    : panel === 'lighting'
+                      ? 'Lighting'
+                      : 'MCP'
+              }
             >
               <div className="drawer-head">
                 <button
@@ -929,6 +975,13 @@ export function AppShell({ project, onBack, onChange }: Props) {
                   onClick={() => setPanel('properties')}
                 >
                   Properties
+                </button>
+                <button
+                  className="tab"
+                  aria-pressed={panel === 'lighting'}
+                  onClick={() => setPanel('lighting')}
+                >
+                  Sky
                 </button>
                 <button
                   className="tab"
@@ -961,7 +1014,10 @@ export function AppShell({ project, onBack, onChange }: Props) {
                     onRenameScript={renameScript}
                     onDeleteScript={deleteScript}
                     onEditScript={setEditingScriptId}
+                    onOpenLighting={() => setPanel('lighting')}
                   />
+                ) : panel === 'lighting' ? (
+                  <LightingPanel settings={lighting} onChange={saveLighting} />
                 ) : panel === 'mcp' ? (
                   <McpPanel settings={mcp} onChange={saveMcp} />
                 ) : (
@@ -995,6 +1051,23 @@ export function AppShell({ project, onBack, onChange }: Props) {
                         ),
                         `rotation-${axis}-${session}`,
                         true,
+                      )
+                    }
+                    onTransparency={(value) =>
+                      commitParts(
+                        partsRef.current.map((part) =>
+                          selectedIds.includes(part.id) ? setTransparency(part, value) : part,
+                        ),
+                        'transparency',
+                        true,
+                      )
+                    }
+                    onCanCollide={(value) =>
+                      commitParts(
+                        partsRef.current.map((part) =>
+                          selectedIds.includes(part.id) ? setCanCollide(part, value) : part,
+                        ),
+                        'cancollide',
                       )
                     }
                     onColor={(color) =>

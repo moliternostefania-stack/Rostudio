@@ -156,6 +156,8 @@ export function sameParts(a: Part[], b: Part[]): boolean {
       part.shape === other.shape &&
       part.color === other.color &&
       part.material === other.material &&
+      (part.transparency ?? 0) === (other.transparency ?? 0) &&
+      (part.canCollide ?? true) === (other.canCollide ?? true) &&
       part.size.every((value, axis) => value === other.size[axis]) &&
       part.position.every((value, axis) => value === other.position[axis]) &&
       part.rotation.every((value, axis) => value === other.rotation[axis])
@@ -183,6 +185,8 @@ export function createPart(
     rotation: [0, 0, 0],
     color: look?.color ?? spec.color,
     material: look?.material ?? 'SmoothPlastic',
+    transparency: 0,
+    canCollide: true,
   }
 }
 
@@ -311,6 +315,16 @@ export function rotatePart(part: Part, degrees: number): Part {
 
 export function setMaterial(part: Part, material: PartMaterial): Part {
   return { ...part, material }
+}
+
+/** Sets how see-through a part is: 0 is solid, 1 is invisible. */
+export function setTransparency(part: Part, value: number): Part {
+  return { ...part, transparency: clamp(Math.round(value * 100) / 100, 0, 1) }
+}
+
+/** Sets whether the Play-test character bumps into this part. */
+export function setCanCollide(part: Part, canCollide: boolean): Part {
+  return { ...part, canCollide }
 }
 
 /** Sets a free turn around one axis in degrees, the way Orientation does in Studio. */

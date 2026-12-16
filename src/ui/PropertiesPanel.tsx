@@ -14,6 +14,10 @@ type Props = {
   onSize: (axis: Axis, value: number, session: number) => void
   /** Free turn around each axis, in degrees. */
   onRotation: (axis: Axis, value: number, session: number) => void
+  /** 0 is solid and 1 is invisible. */
+  onTransparency: (value: number) => void
+  /** False lets the Play-test character walk through the part. */
+  onCanCollide: (value: boolean) => void
   onColor: (hex: string) => void
   onMaterial: (material: PartMaterial) => void
 }
@@ -76,6 +80,8 @@ export function PropertiesPanel({
   onPosition,
   onSize,
   onRotation,
+  onTransparency,
+  onCanCollide,
   onColor,
   onMaterial,
 }: Props) {
@@ -147,6 +153,33 @@ export function PropertiesPanel({
       </section>
 
       <section className="prop-group">
+        <h3>Appearance & collision</h3>
+        <div className="prop-row">
+          <span className="prop-key">Transparency</span>
+          <span className="prop-val">{Math.round((part.transparency ?? 0) * 100)}%</span>
+        </div>
+        <input
+          className="prop-slider"
+          type="range"
+          aria-label="Transparency"
+          min={0}
+          max={1}
+          step={0.05}
+          value={part.transparency ?? 0}
+          onChange={(event) => onTransparency(Number(event.target.value))}
+        />
+        <label className="prop-row prop-toggle">
+          <span className="prop-key">CanCollide</span>
+          <input
+            type="checkbox"
+            aria-label="CanCollide"
+            checked={part.canCollide !== false}
+            onChange={(event) => onCanCollide(event.target.checked)}
+          />
+        </label>
+      </section>
+
+      <section className="prop-group">
         <h3>Material</h3>
         <div className="materials">
           {MATERIALS.map((material) => (
@@ -195,7 +228,8 @@ export function PropertiesPanel({
 
       {group && (
         <p className="prop-note">
-          Colour and material apply to all {count} selected parts; numbers edit {part.name}.
+          Colour, material, transparency and CanCollide apply to all {count} selected parts;
+          numbers edit {part.name}.
         </p>
       )}
 

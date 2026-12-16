@@ -344,6 +344,15 @@ button {
   padding-left: 26px;
 }
 
+.service-row {
+  width: 100%;
+  text-align: left;
+}
+
+.service-row:active {
+  background: var(--panel-2);
+}
+
 .row-chev {
   width: 14px;
   display: grid;
@@ -1648,6 +1657,33 @@ button {
 .prop-input:focus {
   outline: none;
   border-color: var(--accent);
+}
+
+.prop-slider {
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.prop-toggle {
+  height: 36px;
+  cursor: pointer;
+}
+
+.prop-toggle input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.lighting-swatch {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(160deg, #2f74b8, #f0a06a);
+  color: #fff;
 }
 
 /* The MCP tab: a server URL, its token, and the file text to hand over. */

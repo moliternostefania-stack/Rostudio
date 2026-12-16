@@ -56,6 +56,8 @@ type Props = {
   onDeleteScript: (id: string) => void
   /** Opens the code editor for one script. */
   onEditScript: (id: string) => void
+  /** Opens the Lighting service properties. */
+  onOpenLighting: () => void
 }
 
 /** How long a finger rests on a row before its menu opens. */
@@ -114,6 +116,7 @@ export function Explorer({
   onRenameScript,
   onDeleteScript,
   onEditScript,
+  onOpenLighting,
 }: Props) {
   const [query, setQuery] = useState('')
   const [menuFor, setMenuFor] = useState<string | null>(null)
@@ -742,15 +745,31 @@ export function Explorer({
       )}
       </div>
 
-      {PLACE_SERVICES.map(({ name, Icon }) => (
-        <div className="row" key={name}>
-          <span className="row-chev" />
-          <span className="row-icon">
-            <Icon size={16} />
-          </span>
-          <span>{name}</span>
-        </div>
-      ))}
+      {PLACE_SERVICES.map(({ name, Icon }) =>
+        name === 'Lighting' ? (
+          <button
+            type="button"
+            className="row service-row"
+            key={name}
+            aria-label="Open Lighting"
+            onClick={onOpenLighting}
+          >
+            <span className="row-chev" />
+            <span className="row-icon">
+              <Icon size={16} />
+            </span>
+            <span>{name}</span>
+          </button>
+        ) : (
+          <div className="row" key={name}>
+            <span className="row-chev" />
+            <span className="row-icon">
+              <Icon size={16} />
+            </span>
+            <span>{name}</span>
+          </div>
+        ),
+      )}
 
       <p className="caption">
         {parts.length === 0 && scripts.length === 0

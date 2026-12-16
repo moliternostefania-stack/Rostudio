@@ -1,5 +1,6 @@
+import { DEFAULT_LIGHTING, skyLook } from '../lighting'
 import { PLATE_SIZE } from '../parts'
-import type { Part, PartMaterial, PartShape, Project } from '../types'
+import type { LightingSettings, Part, PartMaterial, PartShape, Project } from '../types'
 
 /** Roblox's classic baseplate is 512 × 16 × 512 studs, matching the viewport. */
 const PLATE_HEIGHT = 16
@@ -54,6 +55,7 @@ export function placeToRbxlx(project: Project): string {
   let referent = 1
   if (project.template !== 'empty') items.push(baseplateItem(referent++))
   for (const part of project.parts) items.push(partItem(part, referent++))
+  const lighting = lightingItem(project.lighting ?? DEFAULT_LIGHTING, referent++)
 
   return [
     '<?xml version="1.0" encoding="utf-8"?>',
@@ -67,6 +69,7 @@ export function placeToRbxlx(project: Project): string {
     '\t\t</Properties>',
     ...items,
     '\t</Item>',
+    lighting,
     '</roblox>',
     '',
   ].join('\n')
@@ -82,6 +85,8 @@ function partItem(part: Part, referent: number): string {
   // A Roblox wedge's tall face is at +Z; ours is at -Z, so the export turns it
   // half a turn to slope the same way it does on the phone.
   const yaw = part.rotation[1] + (part.shape === 'wedge' ? 180 : 0)
+  const baseTransparency = Number(MATERIAL_TRANSPARENCY[part.material] ?? 0)
+  const transparency = Math.min(1, baseTransparency + (part.transparency ?? 0))
   const properties = [
     name(part.name),
     cframe(part.position[0], part.position[1], part.position[2], [
@@ -93,8 +98,9 @@ function partItem(part: Part, referent: number): string {
     `<Color3uint8 name="Color3uint8">${color3uint8(part.color)}</Color3uint8>`,
     `<token name="shape">${SHAPE_TOKEN[part.shape]}</token>`,
     `<token name="Material">${MATERIAL_TOKEN[part.material]}</token>`,
-    `<float name="Transparency">${MATERIAL_TRANSPARENCY[part.material] ?? '0'}</float>`,
+    `<float name="Transparency">${num(transparency)}</float>`,
     '<bool name="Anchored">true</bool>',
+    `<bool name="CanCollide">${part.canCollide !== false}</bool>`,
   ]
   if (part.shape === 'spawnLocation') {
     properties.push(
@@ -105,6 +111,21 @@ function partItem(part: Part, referent: number): string {
   }
   const className = part.shape === 'spawnLocation' ? 'SpawnLocation' : 'Part'
   return item(referent, properties, className)
+}
+
+function lightingItem(lighting: LightingSettings, referent: number): string {
+  const horizon = skyLook(lighting).horizon
+  return [
+    `\t<Item class="Lighting" referent="RBX${referent}">`,
+    '\t\t<Properties>',
+    '\t\t\t<string name="Name">Lighting</string>',
+    `\t\t\t<float name="ClockTime">${num(lighting.clockTime)}</float>`,
+    `\t\t\t<float name="Brightness">${num(lighting.brightness)}</float>`,
+    `\t\t\t<Color3uint8 name="FogColor">${color3uint8(horizon)}</Color3uint8>`,
+    `\t\t\t<float name="FogEnd">${num(lighting.fogEnd)}</float>`,
+    '\t\t</Properties>',
+    '\t</Item>',
+  ].join('\n')
 }
 
 function baseplateItem(referent: number): string {

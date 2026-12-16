@@ -53,6 +53,20 @@ export type Part = {
   /** BrickColor-style hex, e.g. #a3a2a5. */
   color: string
   material: PartMaterial
+  /** 0 is solid and 1 is invisible; absent means 0. */
+  transparency?: number
+  /** False lets the Play-test character walk through the part; absent means true. */
+  canCollide?: boolean
+}
+
+/** Roblox Studio's Lighting service: time of day, brightness and fog distance. */
+export type LightingSettings = {
+  /** ClockTime in hours, 0 to 24. */
+  clockTime: number
+  /** Brightness multiplier, 0.2 to 3. */
+  brightness: number
+  /** How far the fog reaches, in studs. */
+  fogEnd: number
 }
 
 /** The Insert tool's last choices in a place: what the next insert starts from. */
@@ -83,6 +97,8 @@ export type Project = {
   insert?: InsertSettings
   /** Kept with the place; absent until the MCP tab is filled in. */
   mcp?: McpSettings
+  /** Kept with the place; absent until Lighting is changed. */
+  lighting?: LightingSettings
   updatedAt: number
   /** A small JPEG of the place, taken when you leave it. */
   thumbnail?: string

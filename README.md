@@ -2,9 +2,10 @@
 
 A Roblox-Studio-style place builder that lives on your phone: a studded
 baseplate, part tools, a Properties panel with three-axis orientation,
-textured materials, a view cube, a camera joystick, a SpawnLocation pad,
-a Play test mode, undo/redo, and a `.rbxlx` export you can open in
-Roblox Studio.
+transparency and CanCollide, textured materials, a Lighting panel with
+day, sunset and night presets, a view cube, a camera joystick, a
+SpawnLocation pad, a Play test mode, undo/redo, and a `.rbxlx` export you
+can open in Roblox Studio.
 
 Not affiliated with Roblox Corporation.
 

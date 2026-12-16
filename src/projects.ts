@@ -1,5 +1,6 @@
 import type {
   InsertSettings,
+  LightingSettings,
   McpSettings,
   Part,
   PartMaterial,
@@ -89,6 +90,7 @@ function parseProject(value: unknown): Project | null {
     scripts: parseScripts(candidate.scripts),
     insert: parseInsert(candidate.insert),
     mcp: parseMcp(candidate.mcp),
+    lighting: parseLighting(candidate.lighting),
     updatedAt: candidate.updatedAt,
     thumbnail: typeof candidate.thumbnail === 'string' ? candidate.thumbnail : undefined,
   }
@@ -136,6 +138,20 @@ function parseMcp(value: unknown): McpSettings | undefined {
   return { url: candidate.url, token: candidate.token }
 }
 
+function parseLighting(value: unknown): LightingSettings | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const candidate = value as Record<string, unknown>
+  const { clockTime, brightness, fogEnd } = candidate
+  if (typeof clockTime !== 'number' || !Number.isFinite(clockTime)) return undefined
+  if (typeof brightness !== 'number' || !Number.isFinite(brightness)) return undefined
+  if (typeof fogEnd !== 'number' || !Number.isFinite(fogEnd)) return undefined
+  return {
+    clockTime: Math.min(24, Math.max(0, clockTime)),
+    brightness: Math.min(3, Math.max(0.2, brightness)),
+    fogEnd: Math.min(1200, Math.max(200, fogEnd)),
+  }
+}
+
 function parsePart(value: unknown): Part | null {
   if (typeof value !== 'object' || value === null) return null
   const candidate = value as Record<string, unknown>
@@ -147,6 +163,8 @@ function parsePart(value: unknown): Part | null {
   if (!position || !size) return null
   const rotation = parseVec3(candidate.rotation) ?? [0, 0, 0]
   const material = candidate.material as PartMaterial
+  const transparency = candidate.transparency
+  const canCollide = candidate.canCollide
   return {
     id: candidate.id,
     name: typeof candidate.name === 'string' ? candidate.name : 'Part',
@@ -157,6 +175,11 @@ function parsePart(value: unknown): Part | null {
     rotation,
     color: typeof candidate.color === 'string' ? candidate.color : '#a3a2a5',
     material: PART_MATERIALS.includes(material) ? material : 'SmoothPlastic',
+    transparency:
+      typeof transparency === 'number' && Number.isFinite(transparency)
+        ? Math.min(1, Math.max(0, transparency))
+        : 0,
+    canCollide: typeof canCollide === 'boolean' ? canCollide : true,
   }
 }
 

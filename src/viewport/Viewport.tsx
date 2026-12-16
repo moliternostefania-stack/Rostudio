@@ -1,5 +1,5 @@
 import { useEffect, useRef, type MutableRefObject } from 'react'
-import type { Part, TemplateId, Tool } from '../types'
+import type { LightingSettings, Part, TemplateId, Tool } from '../types'
 import { createViewport, type FillRun, type PlaceHit, type ViewportHandle } from './createViewport'
 import type { GizmoChange } from './gizmo'
 
@@ -13,6 +13,8 @@ type Props = {
   multi: boolean
   /** A play test is running: the character walks with the joystick. */
   playing: boolean
+  /** Studio's Lighting service: time of day, brightness and fog distance. */
+  lighting: LightingSettings
   /** Camera moves and thumbnails, for the toolbar that sits over the view. */
   apiRef: MutableRefObject<ViewportHandle | null>
   onSelect: (id: string | null, additive: boolean) => void
@@ -35,6 +37,7 @@ export function Viewport({
   tool,
   multi,
   playing,
+  lighting,
   apiRef,
   onSelect,
   onGroundPick,
@@ -58,7 +61,7 @@ export function Viewport({
     onGizmoEnd,
     onCameraAngle,
   })
-  const latestRef = useRef({ parts, selectedIds, placing, moving, tool, multi, playing })
+  const latestRef = useRef({ parts, selectedIds, placing, moving, tool, multi, playing, lighting })
 
   callbacksRef.current = {
     onSelect,
@@ -71,7 +74,7 @@ export function Viewport({
     onGizmoEnd,
     onCameraAngle,
   }
-  latestRef.current = { parts, selectedIds, placing, moving, tool, multi, playing }
+  latestRef.current = { parts, selectedIds, placing, moving, tool, multi, playing, lighting }
 
   useEffect(() => {
     const host = hostRef.current
@@ -84,6 +87,7 @@ export function Viewport({
       moving: latestRef.current.moving,
       tool: latestRef.current.tool,
       multi: latestRef.current.multi,
+      lighting: latestRef.current.lighting,
       callbacks: {
         onSelect: (id, additive) => callbacksRef.current.onSelect(id, additive),
         onGroundPick: (point) => callbacksRef.current.onGroundPick(point),
@@ -130,6 +134,10 @@ export function Viewport({
   useEffect(() => {
     apiRef.current?.setPlaying(playing)
   }, [playing, apiRef])
+
+  useEffect(() => {
+    apiRef.current?.setLighting(lighting)
+  }, [lighting, apiRef])
 
   return <div className="viewport" ref={hostRef} />
 }

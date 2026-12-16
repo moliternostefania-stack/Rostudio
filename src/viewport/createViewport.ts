@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { skyLook, type SkyLook } from '../lighting'
 import { PLATE_SIZE, STUD_GRID, getMaterial, partShadow, snapPlacement } from '../parts'
-import type { Part, PartMaterial, TemplateId, Tool, Vec3 } from '../types'
+import type { LightingSettings, Part, PartMaterial, TemplateId, Tool, Vec3 } from '../types'
 import { createGizmo, type GizmoChange, type GizmoHit } from './gizmo'
 
 export type PlacePoint = { x: number; z: number }
@@ -80,6 +81,8 @@ export type ViewportOptions = {
   tool: Tool
   /** Taps add to the selection instead of replacing it. */
   multi: boolean
+  /** Studio's Lighting service: time of day, brightness and fog distance. */
+  lighting: LightingSettings
   callbacks: ViewportCallbacks
 }
 
@@ -96,6 +99,8 @@ export type ViewportHandle = {
   setCameraStick: (x: number, y: number) => void
   /** A play test walks a character instead of editing the place. */
   setPlaying: (playing: boolean) => void
+  /** Updates the sky, sun and fog from the Lighting service. */
+  setLighting: (lighting: LightingSettings) => void
   /** The play-test joystick, relative to the camera. */
   setPlayStick: (x: number, y: number) => void
   jumpPlayer: () => void
@@ -122,8 +127,6 @@ const EMPTY_FLOOR = 1024
 const STUDS_PER_TILE = STUD_GRID
 const PIXELS_PER_STUD = 128
 const TILE_PIXELS = STUDS_PER_TILE * PIXELS_PER_STUD
-/** Fog and sky horizon share one colour so the plate melts into the sky. */
-const HORIZON = 0xc9ddef
 const SELECTION = 0x2f9bff
 /** The ghosts of a delete swipe, so they cannot be taken for new parts. */
 const ERASE = 0xff5a5a
@@ -134,7 +137,9 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   const { callbacks } = options
 
   const scene = new THREE.Scene()
-  scene.fog = new THREE.Fog(HORIZON, 200, 720)
+  const initialLook = skyLook(options.lighting)
+  const fog = new THREE.Fog(initialLook.horizon, (options.lighting.fogEnd * 200) / 720, options.lighting.fogEnd)
+  scene.fog = fog
 
   const camera = new THREE.PerspectiveCamera(VIEWPORT_FOV, 1, 0.5, 6000)
   camera.position.set(START_CAMERA[0], START_CAMERA[1], START_CAMERA[2])
@@ -152,7 +157,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
 
   // ---------- sky ----------
 
-  const skyTexture = createSkyTexture()
+  let skyTexture = createSkyTexture(initialLook)
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(2600, 40, 20),
     new THREE.MeshBasicMaterial({
@@ -171,16 +176,24 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   const environment = pmrem.fromEquirectangular(skyTexture).texture
   pmrem.dispose()
   scene.environment = environment
-  scene.environmentIntensity = 0.55
+  scene.environmentIntensity = 0.55 * (options.lighting.brightness / 2)
 
   // ---------- light ----------
 
-  scene.add(new THREE.HemisphereLight(0xeaf5ff, 0x71767e, 1.15))
+  const hemi = new THREE.HemisphereLight(
+    initialLook.hemiSky,
+    initialLook.hemiGround,
+    initialLook.hemiIntensity * (options.lighting.brightness / 2),
+  )
+  scene.add(hemi)
 
   // Light from the upper right and slightly behind, so parts throw a shadow
   // to the left of the camera and still show a lit face.
   const sunOffset = new THREE.Vector3(170, 210, -80)
-  const sun = new THREE.DirectionalLight(0xfff6e6, 2.1)
+  const sun = new THREE.DirectionalLight(
+    initialLook.sun,
+    initialLook.sunIntensity * (options.lighting.brightness / 2),
+  )
   sun.position.copy(sunOffset)
   sun.castShadow = true
   sun.shadow.mapSize.set(2048, 2048)
@@ -196,6 +209,38 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   sun.shadow.camera.updateProjectionMatrix()
   scene.add(sun)
   scene.add(sun.target)
+
+  let lighting = options.lighting
+  /** Repaints the sky and adjusts the sun, ambient light and fog for a Lighting change. */
+  const applyLighting = (next: LightingSettings) => {
+    if (
+      next.clockTime === lighting.clockTime &&
+      next.brightness === lighting.brightness &&
+      next.fogEnd === lighting.fogEnd
+    ) {
+      return
+    }
+    const skyChanged = next.clockTime !== lighting.clockTime
+    lighting = next
+    const look = skyLook(next)
+    if (skyChanged) {
+      const nextSky = createSkyTexture(look)
+      const skyMaterial = sky.material as THREE.MeshBasicMaterial
+      skyMaterial.map = nextSky
+      skyMaterial.needsUpdate = true
+      skyTexture.dispose()
+      skyTexture = nextSky
+    }
+    fog.color.set(look.horizon)
+    fog.near = (next.fogEnd * 200) / 720
+    fog.far = next.fogEnd
+    sun.color.set(look.sun)
+    sun.intensity = look.sunIntensity * (next.brightness / 2)
+    hemi.color.set(look.hemiSky)
+    hemi.groundColor.set(look.hemiGround)
+    hemi.intensity = look.hemiIntensity * (next.brightness / 2)
+    scene.environmentIntensity = 0.55 * (next.brightness / 2)
+  }
 
   // ---------- ground ----------
 
@@ -437,17 +482,19 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   const PLAY_JUMP = 32
 
   const partBoxes = (): PlayBox[] =>
-    [...partsById.values()].map((part) => {
-      const half = partShadow(part.size, part.rotation)
-      return {
-        minX: part.position[0] - half[0],
-        maxX: part.position[0] + half[0],
-        minY: part.position[1] - half[1],
-        maxY: part.position[1] + half[1],
-        minZ: part.position[2] - half[2],
-        maxZ: part.position[2] + half[2],
-      }
-    })
+    [...partsById.values()]
+      .filter((part) => part.canCollide !== false)
+      .map((part) => {
+        const half = partShadow(part.size, part.rotation)
+        return {
+          minX: part.position[0] - half[0],
+          maxX: part.position[0] + half[0],
+          minY: part.position[1] - half[1],
+          maxY: part.position[1] + half[1],
+          minZ: part.position[2] - half[2],
+          maxZ: part.position[2] + half[2],
+        }
+      })
 
   /** Where a play test starts: a SpawnLocation pad if the place has one, else clear ground. */
   const spawnSpot = (boxes: PlayBox[]): { x: number; y: number; z: number } => {
@@ -1070,6 +1117,9 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
         play.grounded = false
       }
     },
+    setLighting(next) {
+      applyLighting(next)
+    },
     setPlaying(next) {
       if (next === playing) return
       playing = next
@@ -1488,7 +1538,7 @@ function paintTile(paint: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasEl
 }
 
 /** A studio sky: deep blue overhead fading to haze at the horizon, with clouds. */
-function createSkyTexture(): THREE.CanvasTexture {
+function createSkyTexture(look: SkyLook): THREE.CanvasTexture {
   const width = 2048
   const height = 1024
   const canvas = document.createElement('canvas')
@@ -1499,15 +1549,15 @@ function createSkyTexture(): THREE.CanvasTexture {
 
   const horizonY = height * 0.53
   const sky = ctx.createLinearGradient(0, 0, 0, horizonY)
-  sky.addColorStop(0, '#123f7d')
-  sky.addColorStop(0.3, '#2f74b8')
-  sky.addColorStop(0.55, '#4d90ce')
-  sky.addColorStop(0.78, '#8bbde6')
-  sky.addColorStop(1, '#c9ddef')
+  sky.addColorStop(0, look.top)
+  sky.addColorStop(0.3, look.mid)
+  sky.addColorStop(0.55, look.low)
+  sky.addColorStop(0.78, look.pale)
+  sky.addColorStop(1, look.horizon)
   ctx.fillStyle = sky
   ctx.fillRect(0, 0, width, horizonY + 1)
 
-  ctx.fillStyle = '#c9ddef'
+  ctx.fillStyle = look.horizon
   ctx.fillRect(0, horizonY, width, height - horizonY)
 
   // Cumulus, drawn three times across so it wraps cleanly around the dome.
@@ -1520,15 +1570,18 @@ function createSkyTexture(): THREE.CanvasTexture {
       const cy = height * (band + ((i * 29.1) % 11) / 100)
       const rx = 58 + ((i * 41.7) % 130)
       const ry = rx * (0.3 + ((i * 17.3) % 12) / 100)
-      const alpha = 0.55 + ((i * 13.1) % 35) / 100
+      const alpha = (0.55 + ((i * 13.1) % 35) / 100) * look.cloudAlpha
       drawCloud(ctx, cx + offset * width, cy, rx, ry, alpha)
     }
   }
 
   // Haze sitting on the horizon line.
+  const hr = parseInt(look.horizon.slice(1, 3), 16) || 0
+  const hg = parseInt(look.horizon.slice(3, 5), 16) || 0
+  const hb = parseInt(look.horizon.slice(5, 7), 16) || 0
   const haze = ctx.createLinearGradient(0, horizonY - height * 0.1, 0, horizonY)
-  haze.addColorStop(0, 'rgba(201,221,239,0)')
-  haze.addColorStop(1, 'rgba(201,221,239,0.55)')
+  haze.addColorStop(0, `rgba(${hr},${hg},${hb},0)`)
+  haze.addColorStop(1, `rgba(${hr},${hg},${hb},0.55)`)
   ctx.fillStyle = haze
   ctx.fillRect(0, horizonY - height * 0.1, width, height * 0.1)
 
@@ -2004,6 +2057,7 @@ function syncSpawnDecal(mesh: THREE.Mesh, part: Part): void {
   decal.position.set(0, part.size[1] / 2 + 0.03, 0)
   decal.rotation.set(-Math.PI / 2, 0, 0)
   decal.scale.set(part.size[0] * 0.64, part.size[2] * 0.64, 1)
+  ;(decal.material as THREE.MeshBasicMaterial).opacity = 1 - (part.transparency ?? 0)
 }
 
 function createPartMaterial(part: Part, textureFor: TextureFor): THREE.MeshStandardMaterial {
@@ -2018,8 +2072,9 @@ function applyMaterial(material: THREE.MeshStandardMaterial, part: Part, texture
   material.color.set(part.color)
   material.roughness = spec.roughness
   material.metalness = spec.metalness
-  material.transparent = spec.opacity < 1
-  material.opacity = spec.opacity
+  const opacity = spec.opacity * (1 - (part.transparency ?? 0))
+  material.transparent = opacity < 1
+  material.opacity = opacity
   material.emissive.set(spec.glow > 0 ? part.color : '#000000')
   material.emissiveIntensity = spec.glow
   const key = `${part.material}:${part.size[0]}x${part.size[1]}x${part.size[2]}`

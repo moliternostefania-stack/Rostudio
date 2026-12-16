@@ -23,6 +23,8 @@ type StoredPart = {
   rotation: Vec3Tuple
   color: string
   material: string
+  transparency?: number
+  canCollide?: boolean
 }
 
 type StoredScript = {
@@ -43,6 +45,17 @@ async function savedParts(page: Page): Promise<StoredPart[]> {
     const raw = localStorage.getItem('rostudio.projects.v1')
     const projects = raw ? (JSON.parse(raw) as { parts: StoredPart[] }[]) : []
     return projects[0]?.parts ?? []
+  })
+}
+
+/** The Lighting settings the place saved, if any. */
+async function savedLighting(page: Page) {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem('rostudio.projects.v1')
+    const projects = raw
+      ? (JSON.parse(raw) as { lighting?: { clockTime: number; brightness: number; fogEnd: number } }[])
+      : []
+    return projects[0]?.lighting ?? null
   })
 }
 
@@ -3070,6 +3083,110 @@ test('a SpawnLocation pad spawns the play-test character and exports as SpawnLoc
     })
     .toBe(true)
   await page.getByRole('button', { name: 'Stop play test' }).click()
+})
+
+test('the Lighting panel changes the sky, saves with the place and exports a Lighting service', async ({
+  page,
+}) => {
+  const project: Project = {
+    id: 'lighting-export',
+    name: 'Lighting export',
+    template: 'empty',
+    updatedAt: 0,
+    parts: [],
+    lighting: { clockTime: 18.5, brightness: 1.6, fogEnd: 620 },
+  }
+  const xml = placeToRbxlx(project)
+  expect(xml).toContain('<Item class="Lighting"')
+  expect(xml).toContain('<float name="ClockTime">18.5</float>')
+  expect(xml).toContain('<float name="Brightness">1.6</float>')
+  expect(xml).toContain('<float name="FogEnd">620</float>')
+
+  await newPlaceWithBlock(page)
+  const box = await canvasBox(page)
+  await captureFrame(page, 'lighting-day')
+  await page.locator('.panelrail').getByRole('button', { name: 'Lighting' }).click()
+  const panel = drawer(page)
+  await expect(panel).toHaveAttribute('aria-label', 'Lighting')
+  await panel.getByRole('button', { name: 'Sunset' }).click()
+  await expect.poll(async () => (await savedLighting(page))?.clockTime).toBe(18.5)
+  await expect(panel.getByLabel('ClockTime')).toHaveValue('18.5')
+  await closePanel(page)
+  await expect
+    .poll(async () => {
+      await captureFrame(page, 'lighting-sunset')
+      return frameDiff(page, 'lighting-day', 'lighting-sunset', box)
+    })
+    .toBeGreaterThan(2000)
+
+  // The Explorer's Lighting service opens the same panel, and the choice survives a reload.
+  await openPanel(page, 'Explorer')
+  await drawer(page).getByRole('button', { name: 'Open Lighting' }).click()
+  await expect(drawer(page)).toHaveAttribute('aria-label', 'Lighting')
+  await expect(drawer(page).getByRole('button', { name: 'Sunset' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await closePanel(page)
+  await page.reload()
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  await expect.poll(async () => (await savedLighting(page))?.clockTime).toBe(18.5)
+})
+
+test('Transparency and CanCollide edit the part, save, export and undo in one step', async ({
+  page,
+}) => {
+  const project: Project = {
+    id: 'surface-export',
+    name: 'Surface export',
+    template: 'empty',
+    updatedAt: 0,
+    parts: [
+      {
+        id: 'clear',
+        name: 'Clear',
+        shape: 'block',
+        position: [0, 2, 0],
+        size: [4, 4, 4],
+        rotation: [0, 0, 0],
+        color: '#0d69ac',
+        material: 'SmoothPlastic',
+        transparency: 0.5,
+        canCollide: false,
+      },
+    ],
+  }
+  const xml = placeToRbxlx(project)
+  expect(xml).toContain('<float name="Transparency">0.5</float>')
+  expect(xml).toContain('<bool name="CanCollide">false</bool>')
+
+  await newPlaceWithBlock(page)
+  const box = await canvasBox(page)
+  await captureFrame(page, 'opaque-block')
+  await openPanel(page, 'Properties')
+  const transparency = page.getByLabel('Transparency')
+  await transparency.focus()
+  await page.keyboard.press('End')
+  for (let step = 0; step < 4; step += 1) await page.keyboard.press('ArrowLeft')
+  await expect.poll(async () => (await savedParts(page))[0].transparency).toBeCloseTo(0.8, 2)
+  await page.getByLabel('CanCollide').uncheck()
+  await expect.poll(async () => (await savedParts(page))[0].canCollide).toBe(false)
+  await closePanel(page)
+  await expect
+    .poll(async () => {
+      await captureFrame(page, 'clear-block')
+      return frameDiff(page, 'opaque-block', 'clear-block', box)
+    })
+    .toBeGreaterThan(800)
+
+  // CanCollide is one undo step; the whole transparency drag is another.
+  await undo(page).click()
+  expect((await savedParts(page))[0].canCollide).toBe(true)
+  expect((await savedParts(page))[0].transparency).toBeCloseTo(0.8, 2)
+  await undo(page).click()
+  expect((await savedParts(page))[0].transparency ?? 0).toBe(0)
+  await redo(page).click()
+  expect((await savedParts(page))[0].transparency).toBeCloseTo(0.8, 2)
 })
 
 test('Play test walks and jumps a character, then returns to editing unchanged', async ({
