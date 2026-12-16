@@ -3234,3 +3234,112 @@ test('Play test walks and jumps a character, then returns to editing unchanged',
   await expect(viewport).toHaveAttribute('data-playing', 'false')
   expect(await savedParts(page)).toEqual(before)
 })
+
+test('Play test walks through a part with CanCollide off while a solid part still blocks it', async ({
+  page,
+}) => {
+  const project: Project = {
+    id: 'play-collision',
+    name: 'Place 1',
+    template: 'baseplate',
+    updatedAt: 0,
+    parts: [
+      {
+        id: 'spawn',
+        name: 'SpawnLocation',
+        shape: 'spawnLocation',
+        position: [0, 0.5, 0],
+        size: [12, 1, 12],
+        rotation: [0, 0, 0],
+        color: '#a3a2a5',
+        material: 'SmoothPlastic',
+      },
+      {
+        id: 'ghost',
+        name: 'Ghost',
+        shape: 'block',
+        position: [12, 2, 0],
+        size: [4, 4, 4],
+        rotation: [0, 0, 0],
+        color: '#0d69ac',
+        material: 'SmoothPlastic',
+        canCollide: true,
+      },
+      {
+        id: 'wall',
+        name: 'Wall',
+        shape: 'block',
+        position: [24, 2, 0],
+        size: [4, 4, 4],
+        rotation: [0, 0, 0],
+        color: '#a3a2a5',
+        material: 'SmoothPlastic',
+        canCollide: true,
+      },
+    ],
+  }
+  await page.goto('/')
+  await page.evaluate(
+    (saved) => localStorage.setItem('rostudio.projects.v1', JSON.stringify([saved])),
+    project,
+  )
+  await page.reload()
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+
+  // Turn off CanCollide on Ghost in Properties; Wall keeps its solid collision.
+  await openPanel(page, 'Explorer')
+  await drawer(page).getByRole('button', { name: /^Ghost/ }).click()
+  await openPanel(page, 'Properties')
+  await page.getByLabel('CanCollide').uncheck()
+  await expect
+    .poll(async () => (await savedParts(page)).find((part) => part.name === 'Ghost')?.canCollide)
+    .toBe(false)
+  await closePanel(page)
+
+  // Look down +Z so "right" on the joystick walks along +X through Ghost to Wall.
+  await page.getByRole('button', { name: 'Front view' }).click()
+  const viewport = page.locator('.viewport')
+  await page.getByRole('button', { name: 'Play test' }).click()
+  await expect(page.getByRole('button', { name: 'Stop play test' })).toBeVisible()
+  const playerPos = async () =>
+    ((await viewport.getAttribute('data-player')) ?? '').split(',').map(Number)
+  await expect.poll(async () => (await playerPos()).length).toBe(3)
+  const start = await playerPos()
+  expect(Math.abs(start[0])).toBeLessThan(0.05)
+  expect(Math.abs(start[2])).toBeLessThan(0.05)
+  expect(start[1]).toBeCloseTo(1, 1)
+
+  const joystick = page.getByRole('group', { name: 'Move joystick' })
+  const pad = await joystick.boundingBox()
+  if (!pad) throw new Error('the move joystick has no box')
+  const cx = pad.x + pad.width / 2
+  const cy = pad.y + pad.height / 2
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await page.mouse.move(cx + 28, cy, { steps: 4 })
+
+  // Ghost spans x 10..14 and Wall spans x 22..26. Hold right until the
+  // character stops: it must get past Ghost and stop before Wall.
+  let lastX = Number.NaN
+  let still = 0
+  await expect
+    .poll(
+      async () => {
+        const [x] = await playerPos()
+        if (Math.abs(x - lastX) < 0.02) still += 1
+        else still = 0
+        lastX = x
+        return x > 14 && x < 22 && still >= 3
+      },
+      { timeout: 6_000, intervals: [40, 80, 120] },
+    )
+    .toBe(true)
+  await page.mouse.up()
+  const stopped = await playerPos()
+  expect(stopped[0]).toBeGreaterThan(14)
+  expect(stopped[0]).toBeLessThan(22)
+  expect(Math.abs(stopped[2])).toBeLessThan(0.5)
+
+  await page.getByRole('button', { name: 'Stop play test' }).click()
+})
