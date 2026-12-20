@@ -68,6 +68,11 @@ async function savedScripts(page: Page): Promise<StoredScript[]> {
   })
 }
 
+/** One script the place saved, found by its name. */
+async function savedScript(page: Page, name: string): Promise<StoredScript | undefined> {
+  return (await savedScripts(page)).find((script) => script.name === name)
+}
+
 /** Opens the drawer, or switches it when it is already open. */
 async function openPanel(page: Page, name: 'Explorer' | 'Properties') {
   if (await drawer(page).isVisible()) {
@@ -585,6 +590,46 @@ test('Parts and Scripts trees sit under the Workspace row', async ({ page }) => 
   await expect(workspace.getByRole('button', { name: /^Script/ })).toHaveCount(2)
 })
 
+test('every new place starts with a Script, Local Script and Module Script in the Explorer', async ({
+  page,
+}) => {
+  await page.goto('/')
+  for (const [template, place] of [
+    [/^Baseplate/, 'Place 1'],
+    [/^Empty/, 'Place 2'],
+  ] as const) {
+    await page.getByRole('button', { name: /New place/ }).click()
+    await page.getByRole('button', { name: template }).click()
+    await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+    await expect(page.locator('.project-name')).toHaveText(place)
+
+    // The place saves one script of each kind, with no code yet.
+    const scripts = await savedScripts(page)
+    expect(scripts.map((script) => script.kind)).toEqual([
+      'Script',
+      'LocalScript',
+      'ModuleScript',
+    ])
+    expect(scripts.map((script) => script.name)).toEqual([
+      'Main Script',
+      'LocalScript',
+      'ModuleScript',
+    ])
+    expect(scripts.every((script) => script.parentId === undefined)).toBe(true)
+    expect(scripts.every((script) => script.source === undefined)).toBe(true)
+
+    // All three show in the Scripts group under Workspace, ready to edit.
+    await openPanel(page, 'Explorer')
+    const workspace = drawer(page).getByRole('group', { name: 'Children of Workspace' })
+    await expect(workspace.getByText('Scripts', { exact: true })).toBeVisible()
+    await expect(workspace.getByRole('button', { name: /^Main Script/ })).toBeVisible()
+    await expect(workspace.getByRole('button', { name: /^LocalScript/ })).toBeVisible()
+    await expect(workspace.getByRole('button', { name: /^ModuleScript/ })).toBeVisible()
+    await closePanel(page)
+    await page.getByRole('button', { name: 'Back to places' }).click()
+  }
+})
+
 test('a script editor lets Studio AI fill the code from a prompt', async ({ page }) => {
   await newPlaceWithBlock(page)
   await openPanel(page, 'Explorer')
@@ -654,7 +699,7 @@ test('a script editor lets Studio AI fill the code from a prompt', async ({ page
   await editor.getByLabel('Ask Studio AI').fill('print hello')
   await editor.getByRole('button', { name: 'Do it' }).click()
   await expect(editor.getByLabel('Script code')).toHaveValue('print("hello")')
-  await expect.poll(async () => (await savedScripts(page))[0]?.source).toBe('print("hello")')
+  await expect.poll(async () => (await savedScript(page, 'Script'))?.source).toBe('print("hello")')
   expect(sent?.systemInstruction?.parts?.[0]?.text).toContain('Luau')
   expect(sent?.contents?.[0]?.parts?.[0]?.text).toContain('print hello')
 
@@ -662,9 +707,9 @@ test('a script editor lets Studio AI fill the code from a prompt', async ({ page
   await editor.getByRole('button', { name: 'Close script' }).click()
   await expect(editor).toBeHidden()
   await undo(page).click()
-  await expect.poll(async () => (await savedScripts(page))[0]?.source).toBeUndefined()
+  await expect.poll(async () => (await savedScript(page, 'Script'))?.source).toBeUndefined()
   await redo(page).click()
-  await expect.poll(async () => (await savedScripts(page))[0]?.source).toBe('print("hello")')
+  await expect.poll(async () => (await savedScript(page, 'Script'))?.source).toBe('print("hello")')
 
   // Typed code saves, and a reload brings it back.
   await rows.getByRole('button', { name: 'Actions for Script' }).click()
@@ -676,7 +721,7 @@ test('a script editor lets Studio AI fill the code from a prompt', async ({ page
   await again.getByLabel('Script code').fill('print("edited")')
   await again.getByRole('button', { name: 'Save script' }).click()
   await expect(again).toBeHidden()
-  await expect.poll(async () => (await savedScripts(page))[0]?.source).toBe('print("edited")')
+  await expect.poll(async () => (await savedScript(page, 'Script'))?.source).toBe('print("edited")')
 
   await page.reload()
   await page.getByRole('button', { name: /^Place 1/ }).click()
@@ -717,7 +762,7 @@ test('a script gets code with no key from the on-device helper', async ({ page }
   await expect(editor.getByLabel('Script code')).toHaveValue(/CFrame\.Angles/)
   expect(calls).toBe(0)
   await expect(editor.getByRole('status')).toContainText('on this device')
-  await expect.poll(async () => (await savedScripts(page))[0]?.source).toContain('CFrame.Angles')
+  await expect.poll(async () => (await savedScript(page, 'Script'))?.source).toContain('CFrame.Angles')
 })
 
 test('Studio AI settings save a Gemini key and model, and show the API error', async ({ page }) => {
@@ -1440,7 +1485,7 @@ test('holding a part row opens a menu whose Shape submenu fills the selection an
   await page.getByRole('button', { name: 'Multi' }).click()
   await openPanel(page, 'Explorer')
   await rows.getByRole('button', { name: /^Block 2/ }).click()
-  await expect(rows.getByText(/^2 parts in the workspace. 2 selected./)).toBeVisible()
+  await expect(rows.getByText(/^2 parts in the workspace\. 3 scripts\. 2 selected\./)).toBeVisible()
 
   // Holding a selected row opens its menu without changing the selection.
   const row = rows.getByRole('button', { name: /^Block 1/ })
@@ -1496,7 +1541,7 @@ test('selected parts group under one parent and shape, duplicate and delete act 
   await page.getByRole('button', { name: 'Multi' }).click()
   await openPanel(page, 'Explorer')
   await rows.getByRole('button', { name: /^Block 2/ }).click()
-  await expect(rows.getByText(/^2 parts in the workspace. 2 selected./)).toBeVisible()
+  await expect(rows.getByText(/^2 parts in the workspace\. 3 scripts\. 2 selected\./)).toBeVisible()
 
   const menu = rows.getByRole('group', { name: 'Actions for Block 1' })
   await rows.getByRole('button', { name: 'Actions for Block 1' }).click()
@@ -1642,15 +1687,19 @@ test('the Explorer plus menu adds scripts, local scripts and parts under the cli
   const group = rows.getByRole('group', { name: 'Children of Block 1' })
   await expect(group.getByRole('button', { name: 'Script', exact: true })).toBeVisible()
   let scripts = await savedScripts(page)
-  expect(scripts).toHaveLength(1)
-  expect(scripts[0]).toMatchObject({ name: 'Script', kind: 'Script' })
-  expect(scripts[0].parentId).toBe((await savedParts(page))[0].id)
+  expect(scripts).toHaveLength(4)
+  const addedScript = scripts.find((item) => item.name === 'Script')
+  expect(addedScript).toMatchObject({ name: 'Script', kind: 'Script' })
+  expect(addedScript?.parentId).toBe((await savedParts(page))[0].id)
 
   // A local script goes under the same part.
   await rows.getByRole('button', { name: 'Add object' }).click()
   await addMenu.getByRole('button', { name: 'Local Script', exact: true }).click()
   await expect(group.getByRole('button', { name: 'Local Script', exact: true })).toBeVisible()
   expect((await savedScripts(page)).map((script) => script.kind)).toEqual([
+    'Script',
+    'LocalScript',
+    'ModuleScript',
     'Script',
     'LocalScript',
   ])
@@ -1662,8 +1711,9 @@ test('the Explorer plus menu adds scripts, local scripts and parts under the cli
   const scriptGroup = group.getByRole('group', { name: 'Children of Script' })
   await expect(scriptGroup.getByRole('button', { name: 'Module Script', exact: true })).toBeVisible()
   scripts = await savedScripts(page)
-  const script = scripts.find((item) => item.kind === 'Script')
-  const moduleScript = scripts.find((item) => item.kind === 'ModuleScript')
+  expect(scripts).toHaveLength(6)
+  const script = scripts.find((item) => item.name === 'Script')
+  const moduleScript = scripts.find((item) => item.name === 'Module Script')
   expect(moduleScript?.parentId).toBe(script?.id)
 
   // Rename is one undoable step.
@@ -1691,9 +1741,9 @@ test('the Explorer plus menu adds scripts, local scripts and parts under the cli
     .getByRole('group', { name: 'Actions for Door code' })
     .getByRole('button', { name: 'Delete', exact: true })
     .click()
-  await expect.poll(async () => (await savedScripts(page)).length).toBe(1)
+  await expect.poll(async () => (await savedScripts(page)).length).toBe(4)
   await undo(page).click()
-  await expect.poll(async () => (await savedScripts(page)).length).toBe(3)
+  await expect.poll(async () => (await savedScripts(page)).length).toBe(6)
 
   // Part in the plus menu opens the normal insert sheet and adds at the top level.
   await rows.getByRole('button', { name: 'Add object' }).click()
@@ -1715,7 +1765,7 @@ test('the Explorer plus menu adds scripts, local scripts and parts under the cli
       .getByRole('group', { name: 'Children of Block 1' })
       .getByRole('button', { name: 'Door code', exact: true }),
   ).toBeVisible()
-  expect((await savedScripts(page)).length).toBe(3)
+  expect((await savedScripts(page)).length).toBe(6)
 })
 
 test('a reload keeps the place but starts with empty history', async ({ page }) => {
@@ -3465,12 +3515,15 @@ test('Play test runs scripts and shows prints and errors in the Output panel', a
   const brokeLine = log.locator('li').filter({ hasText: 'Script broke' })
   await expect(brokeLine).toHaveAttribute('data-kind', 'error')
   await expect(brokeLine).toContainText('Broken')
+  await expect(brokeLine).toContainText('Broken:2: Script broke')
   const syntaxLine = log.locator('li').filter({ hasText: 'Unfinished string' })
   await expect(syntaxLine).toHaveAttribute('data-kind', 'error')
   await expect(syntaxLine).toContainText('Bad syntax')
+  await expect(syntaxLine).toContainText('Bad syntax:1: Unfinished string')
   const loopLine = log.locator('li').filter({ hasText: 'Script ran too long' })
   await expect(loopLine).toHaveAttribute('data-kind', 'error')
   await expect(loopLine).toContainText('Looper')
+  await expect(loopLine).toContainText('Looper:1: Script ran too long')
 
   // Stop works with Output open, and the log stays readable after the stop.
   await page.getByRole('button', { name: 'Stop play test' }).click()

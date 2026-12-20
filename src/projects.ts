@@ -11,7 +11,7 @@ import type {
   TemplateId,
   Vec3,
 } from './types'
-import { SCRIPT_KINDS } from './scripts'
+import { createDefaultScripts, SCRIPT_KINDS } from './scripts'
 
 const STORAGE_KEY = 'rostudio.projects.v1'
 const TEMPLATE_IDS: TemplateId[] = ['baseplate', 'flat', 'empty']
@@ -65,6 +65,7 @@ export function createProject(existing: Project[], template: TemplateId): Projec
     name: `Place ${existing.length + 1}`,
     template,
     parts: [],
+    scripts: createDefaultScripts(),
     updatedAt: Date.now(),
   }
 }

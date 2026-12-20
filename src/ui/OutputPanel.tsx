@@ -43,8 +43,16 @@ export function OutputPanel({ entries, onClear }: Props) {
         <ol className="output-log" role="log" aria-label="Script output" aria-live="polite">
           {entries.map((entry) => (
             <li className="output-line" data-kind={entry.kind} key={entry.id}>
-              <span className="output-source">{entry.source}</span>
-              <span className="output-text">{entry.text}</span>
+              {entry.kind === 'error' ? (
+                <span className="output-text">
+                  {entry.source}:{entry.line ?? 1}: {entry.text}
+                </span>
+              ) : (
+                <>
+                  <span className="output-source">{entry.source}</span>
+                  <span className="output-text">{entry.text}</span>
+                </>
+              )}
             </li>
           ))}
         </ol>

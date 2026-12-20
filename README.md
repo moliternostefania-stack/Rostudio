@@ -5,8 +5,10 @@ baseplate, part tools, a Properties panel with three-axis orientation,
 transparency and CanCollide, textured materials, a Lighting panel with
 day, sunset and night presets, a view cube, a camera joystick, a
 SpawnLocation pad, a Play test mode that runs Script and LocalScript code with
-an Output panel for prints and errors, undo/redo, and a `.rbxlx` export you
-can open in Roblox Studio.
+an Output panel for prints and errors (errors show the script name and line),
+undo/redo, and a `.rbxlx` export you can open in Roblox Studio. Every new
+place starts with a Main Script, a LocalScript and a ModuleScript in the
+Explorer.
 
 Not affiliated with Roblox Corporation.
 

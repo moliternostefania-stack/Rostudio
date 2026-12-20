@@ -19,6 +19,8 @@ export type OutputLine = {
   source: string
   /** One line of print output or an error message. */
   text: string
+  /** The script line for an error, shown as ScriptName:line: message. */
+  line?: number
 }
 
 export type ScriptRunnerOptions = {
@@ -1261,9 +1263,9 @@ class ScriptSession {
     this.timers.clear()
   }
 
-  emit(script: ScriptItem, kind: OutputKind, text: string): void {
+  emit(script: ScriptItem, kind: OutputKind, text: string, line?: number): void {
     if (this.stopped) return
-    this.options.onOutput({ kind, source: script.name, text })
+    this.options.onOutput({ kind, source: script.name, text, line })
   }
 
   sleep(milliseconds: number): Promise<void> {
@@ -1284,10 +1286,13 @@ class ScriptSession {
   handleError(script: ScriptItem, error: unknown): void {
     if (this.stopped || error instanceof StopScript) return
     let message: string
-    if (error instanceof LuauError) message = error.message
-    else if (error instanceof Error) message = error.message
+    let line = 1
+    if (error instanceof LuauError) {
+      message = error.message
+      if (error.line !== undefined) line = error.line
+    } else if (error instanceof Error) message = error.message
     else message = String(error)
-    this.emit(script, 'error', message)
+    this.emit(script, 'error', message, line)
   }
 
   launchFor(interp: LuauInterpreter, fn: LuaValue, args: LuaValue[]): void {

@@ -78,6 +78,8 @@ test('Luau pairs, ipairs, pcall and errors keep scripts readable', async () => {
   `)
   expect(output).toEqual(['12', 'a=1,b=2', 'false\tboom', 'true\t7'])
   await expect(interp.run('error("kaboom")')).rejects.toThrow('kaboom')
+  // Runtime errors keep the source line, so Output can show ScriptName:line.
+  await expect(interp.run('\n\nerror("kaboom")')).rejects.toMatchObject({ line: 3 })
 })
 
 test('a tight loop and a syntax error both stop with a clear message', async () => {

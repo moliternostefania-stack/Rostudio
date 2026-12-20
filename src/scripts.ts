@@ -10,6 +10,15 @@ export const SCRIPT_LABEL: Record<ScriptKind, string> = {
   Folder: 'Folder',
 }
 
+/** The Script, LocalScript and ModuleScript every new place starts with. */
+export function createDefaultScripts(): ScriptItem[] {
+  return [
+    { id: createId(), name: 'Main Script', kind: 'Script' },
+    { id: createId(), name: 'LocalScript', kind: 'LocalScript' },
+    { id: createId(), name: 'ModuleScript', kind: 'ModuleScript' },
+  ]
+}
+
 /** A new script, local script, module script or folder under the chosen item. */
 export function createScript(
   kind: ScriptKind,
@@ -17,10 +26,16 @@ export function createScript(
   parentId?: string,
 ): ScriptItem {
   const label = SCRIPT_LABEL[kind]
-  const count = existing.filter((script) => script.kind === kind).length + 1
+  const used = new Set(existing.map((script) => script.name))
+  let name = label
+  let next = 2
+  while (used.has(name)) {
+    name = `${label} ${next}`
+    next += 1
+  }
   return {
     id: createId(),
-    name: count === 1 ? label : `${label} ${count}`,
+    name,
     kind,
     parentId,
   }
