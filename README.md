@@ -4,7 +4,8 @@ A Roblox-Studio-style place builder that lives on your phone: a studded
 baseplate, part tools, a Properties panel with three-axis orientation,
 transparency and CanCollide, textured materials, a Lighting panel with
 day, sunset and night presets, a view cube, a camera joystick, a
-SpawnLocation pad, a Play test mode, undo/redo, and a `.rbxlx` export you
+SpawnLocation pad, a Play test mode that runs Script and LocalScript code with
+an Output panel for prints and errors, undo/redo, and a `.rbxlx` export you
 can open in Roblox Studio.
 
 Not affiliated with Roblox Corporation.
@@ -138,6 +139,7 @@ copy.
 ## Layout
 
 - `src/viewport/` — Three.js scene: baseplate, sky, parts, tap handling.
+- `src/runtime/` — the Luau interpreter and Play test script host.
 - `src/parts.ts` — part model, 4-stud snapping, size and rotation maths.
 - `src/history.ts` — undo/redo snapshots.
 - `src/export/` — `.rbxlx` serialiser and the platform-aware save/share.

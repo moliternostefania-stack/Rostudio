@@ -104,6 +104,12 @@ export type ViewportHandle = {
   /** The play-test joystick, relative to the camera. */
   setPlayStick: (x: number, y: number) => void
   jumpPlayer: () => void
+  /** Script-made part changes during a play test, without touching the place. */
+  setPlayParts: (parts: Part[]) => void
+  /** Where the play-test character is now, for Touched events. */
+  getPlayerPosition: () => Vec3 | null
+  /** A LocalScript's Humanoid.WalkSpeed; null goes back to the normal speed. */
+  setPlayWalkSpeed: (speed: number | null) => void
   /** Ghosts the cells a drag would lay; null takes them away. */
   setFillPreview: (preview: FillPreview | null) => void
   /** Points the camera at these parts and backs off until they fit. */
@@ -480,6 +486,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
   const PLAY_SPEED = 22
   const PLAY_GRAVITY = 90
   const PLAY_JUMP = 32
+  let playSpeed = PLAY_SPEED
 
   const partBoxes = (): PlayBox[] =>
     [...partsById.values()]
@@ -551,9 +558,9 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
           box.maxY > y + PLAY_STEP &&
           box.minY < y + PLAY_HEIGHT - 0.01,
       )
-    const nextX = Math.max(-limit, Math.min(limit, state.x + wish.x * PLAY_SPEED * dt))
+    const nextX = Math.max(-limit, Math.min(limit, state.x + wish.x * playSpeed * dt))
     if (!blocked(nextX, state.y, state.z)) state.x = nextX
-    const nextZ = Math.max(-limit, Math.min(limit, state.z + wish.z * PLAY_SPEED * dt))
+    const nextZ = Math.max(-limit, Math.min(limit, state.z + wish.z * playSpeed * dt))
     if (!blocked(state.x, state.y, nextZ)) state.z = nextZ
 
     state.vy -= PLAY_GRAVITY * dt
@@ -1117,6 +1124,16 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
         play.grounded = false
       }
     },
+    setPlayParts(parts) {
+      syncParts(parts)
+      if (play) play.boxes = partBoxes()
+    },
+    getPlayerPosition() {
+      return play ? [play.x, play.y, play.z] : null
+    },
+    setPlayWalkSpeed(speed) {
+      playSpeed = speed === null ? PLAY_SPEED : PLAY_SPEED * (Math.max(0, speed) / 16)
+    },
     setLighting(next) {
       applyLighting(next)
     },
@@ -1128,6 +1145,7 @@ export function createViewport(container: HTMLElement, options: ViewportOptions)
           position: camera.position.clone(),
           target: controls.target.clone(),
         }
+        playSpeed = PLAY_SPEED
         const boxes = partBoxes()
         const spot = spawnSpot(boxes)
         play = { x: spot.x, y: spot.y, z: spot.z, vy: 0, grounded: true, walk: 0, boxes }

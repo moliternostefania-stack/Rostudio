@@ -3343,3 +3343,247 @@ test('Play test walks through a part with CanCollide off while a solid part stil
 
   await page.getByRole('button', { name: 'Stop play test' }).click()
 })
+
+test('Play test runs scripts and shows prints and errors in the Output panel', async ({ page }) => {
+  const project: Project = {
+    id: 'play-scripts',
+    name: 'Place 1',
+    template: 'baseplate',
+    updatedAt: 0,
+    parts: [
+      {
+        id: 'block',
+        name: 'Block 1',
+        shape: 'block',
+        position: [4, 2, 0],
+        size: [4, 4, 4],
+        rotation: [0, 0, 0],
+        color: '#0d69ac',
+        material: 'SmoothPlastic',
+      },
+    ],
+    scripts: [
+      {
+        id: 'greeter',
+        name: 'Greeter',
+        kind: 'Script',
+        parentId: 'block',
+        source: [
+          'local part = workspace:WaitForChild("Block 1")',
+          'print("Hello from " .. part.Name)',
+          'task.wait(0.05)',
+          'print("Sum", 2 + 2)',
+        ].join('\n'),
+      },
+      {
+        id: 'ticker',
+        name: 'Ticker',
+        kind: 'LocalScript',
+        source: [
+          'for i = 1, 3 do',
+          '\tprint("tick " .. i)',
+          '\ttask.wait(0.05)',
+          'end',
+        ].join('\n'),
+      },
+      {
+        id: 'broken',
+        name: 'Broken',
+        kind: 'Script',
+        source: ['print("before error")', 'error("Script broke")'].join('\n'),
+      },
+      {
+        id: 'spawner',
+        name: 'Spawner',
+        kind: 'Script',
+        source: [
+          'task.spawn(function()',
+          '\ttask.wait(0.05)',
+          '\tprint("spawned later")',
+          'end)',
+          'print("main done")',
+        ].join('\n'),
+      },
+      {
+        id: 'bad',
+        name: 'Bad syntax',
+        kind: 'Script',
+        source: 'print("missing',
+      },
+      {
+        id: 'looper',
+        name: 'Looper',
+        kind: 'Script',
+        source: 'while true do\nend',
+      },
+      {
+        id: 'module',
+        name: 'Module',
+        kind: 'ModuleScript',
+        source: 'print("module must not run")',
+      },
+    ],
+  }
+  await page.goto('/')
+  await page.evaluate(
+    (saved) => localStorage.setItem('rostudio.projects.v1', JSON.stringify([saved])),
+    project,
+  )
+  await page.reload()
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible()
+
+  // Play test starts every Script and LocalScript, never a ModuleScript.
+  await page.getByRole('button', { name: 'Play test' }).click()
+  await expect(page.getByRole('button', { name: 'Stop play test' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Play test' })).not.toContainText(
+    'scripts do not run',
+  )
+
+  // The Output panel opens during Play test and shows each print and error.
+  const rail = page.locator('.panelrail')
+  await rail.getByRole('button', { name: 'Output' }).click()
+  const output = drawer(page)
+  await expect(output).toHaveAttribute('aria-label', 'Output')
+  await expect(output.getByRole('button', { name: 'Output', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  const log = output.getByRole('log', { name: 'Script output' })
+  await expect(log).toContainText('Hello from Block 1')
+  await expect(log).toContainText(/Sum\s+4/)
+  await expect(log).toContainText('tick 1')
+  await expect(log).toContainText('tick 2')
+  await expect(log).toContainText('tick 3')
+  await expect(log).toContainText('before error')
+  await expect(log).toContainText('Script broke')
+  await expect(log).toContainText('main done')
+  await expect(log).toContainText('spawned later')
+  await expect(log).toContainText('Unfinished string')
+  await expect(log).toContainText('Script ran too long without waiting')
+  await expect(log).not.toContainText('module must not run')
+  const brokeLine = log.locator('li').filter({ hasText: 'Script broke' })
+  await expect(brokeLine).toHaveAttribute('data-kind', 'error')
+  await expect(brokeLine).toContainText('Broken')
+  const syntaxLine = log.locator('li').filter({ hasText: 'Unfinished string' })
+  await expect(syntaxLine).toHaveAttribute('data-kind', 'error')
+  await expect(syntaxLine).toContainText('Bad syntax')
+  const loopLine = log.locator('li').filter({ hasText: 'Script ran too long' })
+  await expect(loopLine).toHaveAttribute('data-kind', 'error')
+  await expect(loopLine).toContainText('Looper')
+
+  // Stop works with Output open, and the log stays readable after the stop.
+  await page.getByRole('button', { name: 'Stop play test' }).click()
+  await expect(page.getByRole('button', { name: 'Play test' })).toBeVisible()
+  await expect(drawer(page)).toHaveAttribute('aria-label', 'Output')
+  await expect(drawer(page).getByRole('log', { name: 'Script output' })).toContainText(
+    'Hello from Block 1',
+  )
+
+  // Clear empties the log, and a fresh Play test runs the scripts again.
+  await drawer(page).getByRole('button', { name: 'Clear output' }).click()
+  await expect(drawer(page).getByText('No output yet.')).toBeVisible()
+  await expect(drawer(page).getByRole('log', { name: 'Script output' })).toHaveCount(0)
+  await closePanel(page)
+  await page.getByRole('button', { name: 'Play test' }).click()
+  await page.locator('.panelrail').getByRole('button', { name: 'Output' }).click()
+  await expect(drawer(page).getByRole('log', { name: 'Script output' })).toContainText(
+    'Hello from Block 1',
+  )
+  await closePanel(page)
+  await page.getByRole('button', { name: 'Stop play test' }).click()
+})
+
+test('Play test scripts change a part and stop without changing the saved place', async ({
+  page,
+}) => {
+  const project: Project = {
+    id: 'play-script-parts',
+    name: 'Place 1',
+    template: 'baseplate',
+    updatedAt: 0,
+    parts: [
+      {
+        id: 'spawn',
+        name: 'SpawnLocation',
+        shape: 'spawnLocation',
+        position: [0, 0.5, 0],
+        size: [12, 1, 12],
+        rotation: [0, 0, 0],
+        color: '#a3a2a5',
+        material: 'SmoothPlastic',
+      },
+      {
+        id: 'spinner',
+        name: 'Spinner',
+        shape: 'block',
+        position: [12, 2, 0],
+        size: [4, 4, 4],
+        rotation: [0, 0, 0],
+        color: '#0d69ac',
+        material: 'SmoothPlastic',
+      },
+    ],
+    scripts: [
+      {
+        id: 'spin',
+        name: 'Spinner script',
+        kind: 'Script',
+        parentId: 'spinner',
+        source: [
+          'local part = workspace:WaitForChild("Spinner")',
+          'part.Color = Color3.fromRGB(255, 0, 0)',
+          'print("Spinner color " .. part.Color.R)',
+          'while true do',
+          '\ttask.wait(0.05)',
+          '\tpart.CFrame = part.CFrame * CFrame.Angles(0, math.rad(24), 0)',
+          'end',
+        ].join('\n'),
+      },
+    ],
+  }
+  await page.goto('/')
+  await page.evaluate(
+    (saved) => localStorage.setItem('rostudio.projects.v1', JSON.stringify([saved])),
+    project,
+  )
+  await page.reload()
+  await page.getByRole('button', { name: /^Place 1/ }).click()
+  const before = await savedParts(page)
+  const viewport = page.locator('.viewport')
+  const box = await page.evaluate(() => {
+    const canvas = document.querySelector('.viewport canvas')
+    if (!canvas) throw new Error('the viewport canvas is missing')
+    const rect = canvas.getBoundingClientRect()
+    return { x: rect.x, y: rect.y, w: rect.width, h: rect.height }
+  })
+  await page.getByRole('button', { name: 'Front view' }).click()
+  await captureFrame(page, 'script-part-before')
+
+  await page.getByRole('button', { name: 'Play test' }).click()
+  await expect(viewport).toHaveAttribute('data-playing', 'true')
+  await page.locator('.panelrail').getByRole('button', { name: 'Output' }).click()
+  await expect(drawer(page).getByRole('log', { name: 'Script output' })).toContainText(
+    'Spinner color 1',
+  )
+  await closePanel(page)
+
+  // The spinning and recoloured part is visible in the play view.
+  await expect
+    .poll(async () => {
+      await captureFrame(page, 'script-part-after')
+      return frameDiff(page, 'script-part-before', 'script-part-after', box)
+    })
+    .toBeGreaterThan(500)
+
+  // Stopping ends the scripts; the saved place never changed.
+  await page.getByRole('button', { name: 'Stop play test' }).click()
+  await expect(page.getByRole('button', { name: 'Play test' })).toBeVisible()
+  expect(await savedParts(page)).toEqual(before)
+  await expect
+    .poll(async () => {
+      await captureFrame(page, 'script-part-restored')
+      return frameDiff(page, 'script-part-before', 'script-part-restored', box)
+    })
+    .toBeLessThan(250)
+})

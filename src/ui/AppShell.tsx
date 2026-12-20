@@ -24,6 +24,7 @@ import {
 import { describeParts, loadAiSettings, saveAiSettings, type AiSettings } from '../ai'
 import { usePartHistory } from '../history'
 import { DEFAULT_LIGHTING } from '../lighting'
+import { startScripts } from '../runtime/scriptRunner'
 import { createScript, sameScripts, scriptIds } from '../scripts'
 import { TEMPLATE_LABEL } from '../templates'
 import type {
@@ -66,6 +67,7 @@ import { InsertSheet } from './InsertSheet'
 import { Joystick } from './Joystick'
 import { LightingPanel } from './LightingPanel'
 import { McpPanel } from './McpPanel'
+import { OutputPanel, type OutputEntry } from './OutputPanel'
 import { PartToolTray } from './PartToolTray'
 import { PropertiesPanel } from './PropertiesPanel'
 import { PublishSheet } from './PublishSheet'
@@ -81,12 +83,13 @@ import {
   FrontViewIcon,
   GridIcon,
   LayersIcon,
+  OutputIcon,
   ResetCameraIcon,
   SlidersIcon,
   SunIcon,
 } from './icons'
 
-type Panel = 'explorer' | 'properties' | 'lighting' | 'mcp'
+type Panel = 'explorer' | 'properties' | 'lighting' | 'output' | 'mcp'
 type Axis = 0 | 1 | 2
 
 type Props = {
@@ -131,6 +134,9 @@ export function AppShell({ project, onBack, onChange }: Props) {
   const [multi, setMulti] = useState(false)
   /** A play test walks a character through the place instead of editing it. */
   const [playing, setPlaying] = useState(false)
+  /** Print messages and errors from the Play test scripts. */
+  const [output, setOutput] = useState<OutputEntry[]>([])
+  const outputId = useRef(0)
   /** The camera joystick is held, so its angle readout is on screen. */
   const [cameraJoystickActive, setCameraJoystickActive] = useState(false)
   const [cameraAngle, setCameraAngle] = useState<{ yaw: number; pitch: number } | null>(null)
@@ -166,12 +172,45 @@ export function AppShell({ project, onBack, onChange }: Props) {
     onBack()
   }
 
+  // Play test scripts run on temporary copies of the parts. The Output panel
+  // keeps its lines after the test stops, until Clear is tapped.
+  useEffect(() => {
+    if (!playing) return
+    let cancelled = false
+    let runner: { stop: () => void } | null = null
+    // Wait a tick so React's strict-mode double effect does not run scripts twice.
+    const timer = window.setTimeout(() => {
+      if (cancelled) return
+      runner = startScripts({
+        parts: partsRef.current,
+        scripts: scriptsRef.current,
+        onOutput: (line) => {
+          const entry: OutputEntry = { ...line, id: (outputId.current += 1) }
+          setOutput((lines) => [...lines.slice(-199), entry])
+        },
+        onPartsChange: (next) => viewportRef.current?.setPlayParts(next),
+        getPlayerPosition: () => viewportRef.current?.getPlayerPosition() ?? null,
+        onWalkSpeed: (speed) => viewportRef.current?.setPlayWalkSpeed(speed),
+      })
+    }, 0)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      runner?.stop()
+      viewportRef.current?.setPlayWalkSpeed(null)
+      viewportRef.current?.syncParts(partsRef.current)
+    }
+  }, [playing])
+
   // Android's back gesture closes what is open before it leaves the place.
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return
     let remove: (() => void) | undefined
     void DeviceApp.addListener('backButton', () => {
-      if (playing) return setPlaying(false)
+      if (playing) {
+        if (panel) return setPanel(null)
+        return setPlaying(false)
+      }
       if (settingsOpen) return setSettingsOpen(false)
       if (editingScriptId) return setEditingScriptId(null)
       if (panel) return setPanel(null)
@@ -821,7 +860,7 @@ export function AppShell({ project, onBack, onChange }: Props) {
         </button>
         {playing && (
           <p className="playnote" role="status">
-            Play test · scripts do not run here
+            Play test · scripts are running
           </p>
         )}
         {!playing && (
@@ -877,31 +916,40 @@ export function AppShell({ project, onBack, onChange }: Props) {
           </div>
         )}
 
-        {!playing && (
-          <div className="panelrail">
-            <button
-              aria-label="Explorer"
-              aria-pressed={panel === 'explorer'}
-              onClick={() => setPanel(panel === 'explorer' ? null : 'explorer')}
-            >
-              <LayersIcon size={20} />
-            </button>
-            <button
-              aria-label="Properties"
-              aria-pressed={panel === 'properties'}
-              onClick={() => setPanel(panel === 'properties' ? null : 'properties')}
-            >
-              <SlidersIcon size={20} />
-            </button>
-            <button
-              aria-label="Lighting"
-              aria-pressed={panel === 'lighting'}
-              onClick={() => setPanel(panel === 'lighting' ? null : 'lighting')}
-            >
-              <SunIcon size={20} />
-            </button>
-          </div>
-        )}
+        <div className="panelrail">
+          {!playing && (
+            <>
+              <button
+                aria-label="Explorer"
+                aria-pressed={panel === 'explorer'}
+                onClick={() => setPanel(panel === 'explorer' ? null : 'explorer')}
+              >
+                <LayersIcon size={20} />
+              </button>
+              <button
+                aria-label="Properties"
+                aria-pressed={panel === 'properties'}
+                onClick={() => setPanel(panel === 'properties' ? null : 'properties')}
+              >
+                <SlidersIcon size={20} />
+              </button>
+              <button
+                aria-label="Lighting"
+                aria-pressed={panel === 'lighting'}
+                onClick={() => setPanel(panel === 'lighting' ? null : 'lighting')}
+              >
+                <SunIcon size={20} />
+              </button>
+            </>
+          )}
+          <button
+            aria-label="Output"
+            aria-pressed={panel === 'output'}
+            onClick={() => setPanel(panel === 'output' ? null : 'output')}
+          >
+            <OutputIcon size={20} />
+          </button>
+        </div>
 
         <Joystick
           key={playing ? 'move' : 'camera'}
@@ -958,44 +1006,61 @@ export function AppShell({ project, onBack, onChange }: Props) {
                     ? 'Properties'
                     : panel === 'lighting'
                       ? 'Lighting'
-                      : 'MCP'
+                      : panel === 'output'
+                        ? 'Output'
+                        : 'MCP'
               }
             >
               <div className="drawer-head">
+                {!playing && (
+                  <>
+                    <button
+                      className="tab"
+                      aria-pressed={panel === 'explorer'}
+                      onClick={() => setPanel('explorer')}
+                    >
+                      Explorer
+                    </button>
+                    <button
+                      className="tab"
+                      aria-pressed={panel === 'properties'}
+                      onClick={() => setPanel('properties')}
+                    >
+                      Properties
+                    </button>
+                    <button
+                      className="tab"
+                      aria-pressed={panel === 'lighting'}
+                      onClick={() => setPanel('lighting')}
+                    >
+                      Sky
+                    </button>
+                  </>
+                )}
                 <button
                   className="tab"
-                  aria-pressed={panel === 'explorer'}
-                  onClick={() => setPanel('explorer')}
+                  aria-pressed={panel === 'output'}
+                  onClick={() => setPanel('output')}
                 >
-                  Explorer
+                  Output
                 </button>
-                <button
-                  className="tab"
-                  aria-pressed={panel === 'properties'}
-                  onClick={() => setPanel('properties')}
-                >
-                  Properties
-                </button>
-                <button
-                  className="tab"
-                  aria-pressed={panel === 'lighting'}
-                  onClick={() => setPanel('lighting')}
-                >
-                  Sky
-                </button>
-                <button
-                  className="tab"
-                  aria-pressed={panel === 'mcp'}
-                  onClick={() => setPanel('mcp')}
-                >
-                  MCP
-                </button>
+                {!playing && (
+                  <button
+                    className="tab"
+                    aria-pressed={panel === 'mcp'}
+                    onClick={() => setPanel('mcp')}
+                  >
+                    MCP
+                  </button>
+                )}
                 <button className="icon-btn" aria-label="Close panel" onClick={() => setPanel(null)}>
                   <CloseIcon size={18} />
                 </button>
               </div>
               <div className="drawer-body">
-                {panel === 'explorer' ? (
+                {panel === 'output' ? (
+                  <OutputPanel entries={output} onClear={() => setOutput([])} />
+                ) : panel === 'explorer' ? (
                   <Explorer
                     template={project.template}
                     parts={parts}

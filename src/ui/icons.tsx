@@ -319,6 +319,13 @@ export const GearIcon = (props: IconProps) => (
 )
 
 
+export const OutputIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+    <path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4.5" />
+  </Svg>
+)
+
 export const FrontViewIcon = (props: IconProps) => (
   <Svg {...props}>
     <rect x="6" y="4.5" width="12" height="15" rx="1.5" />
